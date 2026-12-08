@@ -1,0 +1,16 @@
+[package]
+name = "amatl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "amatl"
+path = "src/main.rs"
+
+[dependencies]
+amatl-core.workspace = true
+amatl-render.workspace = true
+clap.workspace = true

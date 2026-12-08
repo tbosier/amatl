@@ -1,0 +1,15 @@
+[package]
+name = "amatl-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Parser, semantic model, math, citations and visuals for Amatl."
+
+[dependencies]
+pulldown-cmark.workspace = true
+serde_yaml_ng.workspace = true
+hayagriva.workspace = true
+csv.workspace = true
+ttf-parser.workspace = true
+roxmltree.workspace = true

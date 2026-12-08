@@ -1,0 +1,296 @@
+//! Reading files the document names. Paths stay inside the project root,
+//! images are identified by their bytes, and SVG is rebuilt from an allowlist.
+
+use crate::ir::{Asset, AssetFormat};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+pub const MAX_FILE: usize = 50 * 1024 * 1024;
+pub const MAX_TOTAL: usize = 200 * 1024 * 1024;
+const MAX_DATA: usize = 20 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct AssetError {
+    pub message: String,
+    pub help: Option<String>,
+}
+
+fn fail(m: impl Into<String>, help: Option<&str>) -> AssetError {
+    AssetError { message: m.into(), help: help.map(str::to_string) }
+}
+
+/// Where files come from. The compiler never touches the filesystem directly.
+pub trait Loader {
+    /// Read a file by a relative path that has already been checked.
+    fn read(&self, rel: &Path) -> Result<Vec<u8>, String>;
+}
+
+/// No files at all: for tests and for compiling a string.
+pub struct NoFiles;
+
+impl Loader for NoFiles {
+    fn read(&self, _: &Path) -> Result<Vec<u8>, String> {
+        Err("no files are available here".into())
+    }
+}
+
+/// Files under one directory, the project root.
+pub struct DirLoader {
+    pub root: PathBuf,
+}
+
+impl Loader for DirLoader {
+    fn read(&self, rel: &Path) -> Result<Vec<u8>, String> {
+        let root = self.root.canonicalize().map_err(|e| e.to_string())?;
+        let full = root.join(rel).canonicalize().map_err(|_| "file not found".to_string())?;
+        // A symlink may not lead out of the project.
+        if !full.starts_with(&root) {
+            return Err("the file is outside the project folder".into());
+        }
+        let meta = std::fs::metadata(&full).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("not a file".into());
+        }
+        if meta.len() as usize > MAX_FILE {
+            return Err("the file is larger than 50 MB".into());
+        }
+        std::fs::read(&full).map_err(|e| e.to_string())
+    }
+}
+
+/// Check a path as written in the source. Absolute paths, `..`, URLs and
+/// drive letters are refused before anything is read.
+pub fn check_path(p: &str) -> Result<PathBuf, AssetError> {
+    let help = Some("paths are relative to the document and stay inside its folder");
+    if p.is_empty() {
+        return Err(fail("the path is empty", None));
+    }
+    if p.contains("://") || p.starts_with("data:") {
+        return Err(fail(format!("`{p}` is a URL; Amatl reads only local files so builds work offline"), Some("download the file next to the document")));
+    }
+    if p.contains('\0') || p.contains('\\') {
+        return Err(fail(format!("`{p}` is not a usable path"), Some("use / between folders")));
+    }
+    let path = Path::new(p);
+    for c in path.components() {
+        match c {
+            Component::Normal(_) | Component::CurDir => {}
+            _ => return Err(fail(format!("`{p}` leaves the project folder"), help)),
+        }
+    }
+    if p.len() > 1 && p.as_bytes()[1] == b':' {
+        return Err(fail(format!("`{p}` leaves the project folder"), help));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn read(loader: &dyn Loader, p: &str) -> Result<Vec<u8>, AssetError> {
+    let rel = check_path(p)?;
+    loader.read(&rel).map_err(|e| fail(format!("cannot read `{p}`: {e}"), None))
+}
+
+/// Read a data file (CSV, BibTeX).
+pub fn read_data(loader: &dyn Loader, p: &str) -> Result<Vec<u8>, AssetError> {
+    let b = read(loader, p)?;
+    if b.len() > MAX_DATA {
+        return Err(fail(format!("`{p}` is larger than 20 MB"), Some("aggregate the data before publishing")));
+    }
+    Ok(b)
+}
+
+/// Read an image and identify it by content, not by name.
+pub fn load(loader: &dyn Loader, p: &str) -> Result<Asset, AssetError> {
+    let bytes = read(loader, p)?;
+    image(p, bytes)
+}
+
+pub fn image(p: &str, bytes: Vec<u8>) -> Result<Asset, AssetError> {
+    let (format, w, h, bytes) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let (w, h) = png_size(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged PNG"), None))?;
+        (AssetFormat::Png, w, h, bytes)
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        let (w, h) = jpeg_size(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged JPEG"), None))?;
+        (AssetFormat::Jpeg, w, h, bytes)
+    } else if looks_like_svg(&bytes) {
+        let text = std::str::from_utf8(&bytes).map_err(|_| fail(format!("`{p}` is not UTF-8 SVG"), None))?;
+        let (clean, w, h) = sanitize_svg(text).map_err(|e| fail(format!("`{p}`: {e}"), None))?;
+        (AssetFormat::Svg, w, h, clean.into_bytes())
+    } else {
+        return Err(fail(format!("`{p}` is not a PNG, JPEG or SVG image"), Some("export the figure as PNG or SVG")));
+    };
+    if w <= 0.0 || h <= 0.0 || w > 30_000.0 || h > 30_000.0 {
+        return Err(fail(format!("`{p}` has an unusable size ({w} × {h})"), None));
+    }
+    Ok(Asset { path: p.to_string(), format, bytes: Arc::new(bytes), width: w, height: h })
+}
+
+fn png_size(b: &[u8]) -> Option<(f64, f64)> {
+    if b.len() < 24 || &b[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(b[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(b[20..24].try_into().ok()?);
+    Some((w as f64, h as f64))
+}
+
+fn jpeg_size(b: &[u8]) -> Option<(f64, f64)> {
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xff {
+            return None;
+        }
+        let m = b[i + 1];
+        let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+        if (0xc0..=0xcf).contains(&m) && m != 0xc4 && m != 0xc8 && m != 0xcc {
+            let h = u16::from_be_bytes([b[i + 5], b[i + 6]]);
+            let w = u16::from_be_bytes([b[i + 7], b[i + 8]]);
+            return Some((w as f64, h as f64));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+fn looks_like_svg(b: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&b[..b.len().min(1024)]).to_ascii_lowercase();
+    head.contains("<svg")
+}
+
+const ELEMENTS: &[&str] = &[
+    "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "defs", "clipPath",
+    "linearGradient", "radialGradient", "stop", "title", "desc", "use", "symbol", "marker", "mask", "pattern",
+];
+
+const ATTRS: &[&str] = &[
+    "id", "class", "d", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "points",
+    "viewBox", "preserveAspectRatio", "transform", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width",
+    "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit",
+    "opacity", "clip-path", "clip-rule", "mask", "font-family", "font-size", "font-weight", "font-style",
+    "text-anchor", "dominant-baseline", "dx", "dy", "offset", "stop-color", "stop-opacity", "gradientUnits",
+    "gradientTransform", "x1", "spreadMethod", "fx", "fy", "markerWidth", "markerHeight", "refX", "refY", "orient",
+    "markerUnits", "marker-start", "marker-mid", "marker-end", "patternUnits", "patternTransform", "maskUnits",
+    "clipPathUnits", "visibility", "display", "letter-spacing", "href", "xml:space",
+];
+
+/// Rebuild an SVG from allowed elements and attributes. Scripts, event
+/// handlers, foreign content, styles and outside references do not survive.
+pub fn sanitize_svg(text: &str) -> Result<(String, f64, f64), String> {
+    if text.len() > 10 * 1024 * 1024 {
+        return Err("SVG larger than 10 MB".into());
+    }
+    let opts = roxmltree::ParsingOptions { allow_dtd: false, ..Default::default() };
+    let doc = roxmltree::Document::parse_with_options(text, opts).map_err(|e| format!("not valid SVG: {e}"))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg" {
+        return Err("the root element is not <svg>".into());
+    }
+    let mut out = String::new();
+    let mut count = 0usize;
+    write_el(root, &mut out, &mut count, 0)?;
+    let num = |k: &str| root.attribute(k).and_then(|v| v.trim_end_matches("px").trim().parse::<f64>().ok());
+    let vb: Option<Vec<f64>> =
+        root.attribute("viewBox").map(|v| v.split([' ', ',']).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect());
+    let (w, h) = match (num("width"), num("height"), vb) {
+        (Some(w), Some(h), _) => (w, h),
+        (_, _, Some(v)) if v.len() == 4 => (v[2], v[3]),
+        _ => return Err("the SVG has no width, height or viewBox".into()),
+    };
+    Ok((out, w, h))
+}
+
+fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usize) -> Result<(), String> {
+    use crate::esc;
+    *count += 1;
+    if *count > 200_000 || depth > 64 {
+        return Err("SVG too complex".into());
+    }
+    let name = n.tag_name().name();
+    let svg_ns = n.tag_name().namespace().is_none_or(|ns| ns == "http://www.w3.org/2000/svg");
+    if !svg_ns || !ELEMENTS.contains(&name) {
+        return Ok(());
+    }
+    out.push('<');
+    out.push_str(name);
+    if depth == 0 {
+        out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+    }
+    for a in n.attributes() {
+        let k = a.name();
+        let ns = a.namespace();
+        let is_href = k == "href" && (ns.is_none() || ns == Some("http://www.w3.org/1999/xlink"));
+        if ns.is_some() && !is_href && ns != Some("http://www.w3.org/XML/1998/namespace") {
+            continue;
+        }
+        if !ATTRS.contains(&k) {
+            continue;
+        }
+        let v = a.value();
+        if is_href && !v.starts_with('#') {
+            continue; // only references inside the file
+        }
+        let lower = v.to_ascii_lowercase();
+        if lower.contains("url(") && !lower.replace(' ', "").contains("url(#") {
+            continue;
+        }
+        if lower.contains("javascript:") || lower.contains("expression(") {
+            continue;
+        }
+        let k = if k == "space" { "xml:space" } else { k };
+        out.push_str(&format!(" {k}=\"{}\"", esc::attr(v)));
+    }
+    out.push('>');
+    for c in n.children() {
+        if c.is_element() {
+            write_el(c, out, count, depth + 1)?;
+        } else if c.is_text() {
+            out.push_str(&esc::text(c.text().unwrap_or("")));
+        }
+    }
+    out.push_str(&format!("</{name}>"));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_stay_inside() {
+        for bad in ["../x.png", "/etc/passwd", "a/../../b", "https://x.org/a.png", "C:/a.png", "a\\b.png", ""] {
+            assert!(check_path(bad).is_err(), "{bad}");
+        }
+        assert!(check_path("figs/a.png").is_ok());
+        assert!(check_path("./a.png").is_ok());
+    }
+
+    #[test]
+    fn svg_is_rebuilt_from_an_allowlist() {
+        let evil = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10" onload="alert(1)">
+<script>alert(1)</script><foreignObject><div>x</div></foreignObject>
+<style>*{background:url(https://x)}</style>
+<a href="javascript:alert(1)"><rect width="5" height="5" onclick="x()"/></a>
+<image href="https://tracker/x.png"/><use xlink:href="https://x/#a"/><use href="#ok"/>
+<rect fill="url(https://x)" width="1" height="1"/><rect fill="url(#g)" width="1" height="1"/></svg>"##;
+        let (s, w, h) = sanitize_svg(evil).unwrap();
+        assert_eq!((w, h), (10.0, 10.0));
+        for bad in ["script", "onload", "onclick", "foreignObject", "style", "javascript", "https", "<a", "<image"] {
+            assert!(!s.contains(bad), "{bad} survived: {s}");
+        }
+        assert!(s.contains("href=\"#ok\"") && s.contains("url(#g)"), "{s}");
+    }
+
+    #[test]
+    fn dtd_entities_are_refused() {
+        let bomb = r#"<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "aaaa">]><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><text>&a;</text></svg>"#;
+        assert!(sanitize_svg(bomb).is_err());
+    }
+
+    #[test]
+    fn images_are_identified_by_content() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&[0, 0, 0, 40, 0, 0, 0, 20]);
+        let a = image("x.jpg", png).unwrap();
+        assert_eq!((a.format, a.width, a.height), (AssetFormat::Png, 40.0, 20.0));
+        assert!(image("x.png", b"GIF89a".to_vec()).is_err());
+    }
+}

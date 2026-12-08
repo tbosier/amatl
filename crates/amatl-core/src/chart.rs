@@ -1,0 +1,1152 @@
+//! Declarative charts of supplied data. Nothing here computes a statistic: the
+//! compiler maps numbers to marks and refuses input it cannot show honestly.
+
+use crate::data::{number, Grid};
+use crate::fonts::{width, wrap, Font};
+use crate::scene::{Anchor, Item, Paint, Scene, Seg, Shape};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChartType {
+    Line,
+    Scatter,
+    Bar,
+    /// Point estimates, with an interval when low and high are given.
+    Dot,
+    /// Supplied bin labels and counts.
+    Histogram,
+    Heatmap,
+}
+
+impl ChartType {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "line" => Self::Line,
+            "scatter" => Self::Scatter,
+            "bar" => Self::Bar,
+            "dot" => Self::Dot,
+            "histogram" => Self::Histogram,
+            "heatmap" => Self::Heatmap,
+            _ => return None,
+        })
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Line => "Line chart",
+            Self::Scatter => "Scatter plot",
+            Self::Bar => "Bar chart",
+            Self::Dot => "Dot plot",
+            Self::Histogram => "Histogram",
+            Self::Heatmap => "Heatmap",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ChartSpec {
+    pub ty: ChartType,
+    pub x: String,
+    pub y: Vec<String>,
+    pub series: Option<String>,
+    pub low: Option<String>,
+    pub high: Option<String>,
+    pub title: String,
+    pub x_label: String,
+    pub y_label: String,
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    pub highlight: Vec<String>,
+    pub horizontal: bool,
+    pub stack: bool,
+    pub hline: Vec<(f64, String)>,
+    pub vline: Vec<(String, String)>,
+    pub unit: String,
+    pub values: bool,
+    /// Height as a fraction of width.
+    pub aspect: f64,
+    pub alt: String,
+}
+
+impl ChartSpec {
+    pub fn new(ty: ChartType) -> Self {
+        ChartSpec {
+            ty,
+            x: String::new(),
+            y: vec![],
+            series: None,
+            low: None,
+            high: None,
+            title: String::new(),
+            x_label: String::new(),
+            y_label: String::new(),
+            y_min: None,
+            y_max: None,
+            highlight: vec![],
+            horizontal: false,
+            stack: false,
+            hline: vec![],
+            vline: vec![],
+            unit: String::new(),
+            values: false,
+            aspect: 0.56,
+            alt: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pt {
+    pub x: f64,
+    pub y: f64,
+    pub lo: f64,
+    pub hi: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Series {
+    pub name: String,
+    /// Aligned with categories for categorical charts. None is a gap.
+    pub pts: Vec<Option<Pt>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XKind {
+    Category,
+    Number,
+    /// Days since 1970.
+    Date,
+}
+
+#[derive(Debug, Clone)]
+pub struct Chart {
+    pub spec: ChartSpec,
+    pub kind: XKind,
+    pub cats: Vec<String>,
+    pub series: Vec<Series>,
+    pub grid: Grid,
+}
+
+pub const MAX_SERIES: usize = 5;
+const MAX_POINTS: usize = 20_000;
+
+/// Days since 1970 for YYYY-MM or YYYY-MM-DD.
+pub fn date(s: &str) -> Option<f64> {
+    let p: Vec<&str> = s.split('-').collect();
+    if !(2..=3).contains(&p.len()) || p[0].len() != 4 {
+        return None;
+    }
+    let y: i64 = p[0].parse().ok()?;
+    let m: i64 = p[1].parse().ok()?;
+    let d: i64 = p.get(2).map_or(Ok(1), |d| d.parse()).ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146097 + doe - 719468) as f64)
+}
+
+fn civil(days: f64) -> (i64, i64, i64) {
+    let z = days as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// Check the data against the spec. Errors are sentences for the author.
+pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
+    let col = |name: &str| -> Result<usize, String> {
+        grid.col(name).ok_or_else(|| {
+            let hint = match crate::diag::suggest(name, grid.cols.iter().map(String::as_str)) {
+                Some(n) => format!("; did you mean `{n}`?"),
+                None => format!("; the columns are {}", grid.cols.join(", ")),
+            };
+            format!("the data has no column `{name}`{hint}")
+        })
+    };
+    if grid.rows.is_empty() {
+        return Err("the data has no rows".into());
+    }
+    if grid.rows.len() > MAX_POINTS {
+        return Err(format!(
+            "the data has {} rows and a chart shows at most {MAX_POINTS}; aggregate it before publishing",
+            grid.rows.len()
+        ));
+    }
+    if spec.x.is_empty() {
+        spec.x = grid.cols[0].clone();
+    }
+    if spec.y.is_empty() {
+        let skip = [Some(&spec.x), spec.series.as_ref(), spec.low.as_ref(), spec.high.as_ref()];
+        spec.y = grid.cols.iter().filter(|c| !skip.contains(&Some(c))).cloned().collect();
+        if spec.series.is_some() || spec.low.is_some() || matches!(spec.ty, ChartType::Heatmap | ChartType::Histogram) {
+            spec.y.truncate(1);
+        }
+    }
+    if spec.y.is_empty() {
+        return Err("no column to plot; set y=column".into());
+    }
+    if spec.low.is_some() != spec.high.is_some() {
+        return Err("low and high come together: set both columns".into());
+    }
+    let xi = col(&spec.x)?;
+    let num = |row: usize, c: usize| -> Result<Option<f64>, String> {
+        let cell = &grid.rows[row][c];
+        if cell.is_empty() || cell == "NA" {
+            return Ok(None);
+        }
+        number(cell)
+            .map(Some)
+            .ok_or_else(|| format!("row {} of `{}` is \"{cell}\", which is not a number", row + 1, grid.cols[c]))
+    };
+    let xs: Vec<&str> = grid.rows.iter().map(|r| r[xi].as_str()).collect();
+    let all_num = xs.iter().all(|s| number(s).is_some());
+    let all_date = xs.iter().all(|s| date(s).is_some());
+    let kind = match spec.ty {
+        ChartType::Bar | ChartType::Histogram | ChartType::Heatmap | ChartType::Dot => XKind::Category,
+        ChartType::Scatter => {
+            if let Some(bad) = xs.iter().position(|s| number(s).is_none()) {
+                return Err(format!("row {} of `{}` is \"{}\", which is not a number", bad + 1, spec.x, xs[bad]));
+            }
+            XKind::Number
+        }
+        ChartType::Line if all_date => XKind::Date,
+        ChartType::Line if all_num => XKind::Number,
+        ChartType::Line => XKind::Category,
+    };
+    let mut cats: Vec<String> = vec![];
+    for s in &xs {
+        if !cats.iter().any(|c| c == s) {
+            cats.push(s.to_string());
+        }
+    }
+    if kind == XKind::Category && cats.len() > 400 {
+        return Err("more than 400 categories on the x axis".into());
+    }
+    let xval = |row: usize| -> f64 {
+        match kind {
+            XKind::Category => cats.iter().position(|c| c == xs[row]).unwrap() as f64,
+            XKind::Number => number(xs[row]).unwrap(),
+            XKind::Date => date(xs[row]).unwrap(),
+        }
+    };
+    let lo = spec.low.as_deref().map(col).transpose()?;
+    let hi = spec.high.as_deref().map(col).transpose()?;
+    let pt = |row: usize, c: usize| -> Result<Option<Pt>, String> {
+        let Some(y) = num(row, c)? else { return Ok(None) };
+        let l = match lo {
+            Some(l) => num(row, l)?.unwrap_or(y),
+            None => y,
+        };
+        let h = match hi {
+            Some(h) => num(row, h)?.unwrap_or(y),
+            None => y,
+        };
+        if l > h || y < l || y > h {
+            return Err(format!("row {}: the value {y} is not between low ({l}) and high ({h})", row + 1));
+        }
+        Ok(Some(Pt { x: xval(row), y, lo: l, hi: h }))
+    };
+    let mut series: Vec<Series> = vec![];
+    match &spec.series {
+        Some(s) => {
+            if spec.y.len() > 1 {
+                return Err("use one y column together with series=".into());
+            }
+            let si = col(s)?;
+            let yi = col(&spec.y[0])?;
+            for row in 0..grid.rows.len() {
+                let name = &grid.rows[row][si];
+                let i = match series.iter().position(|x| x.name == *name) {
+                    Some(i) => i,
+                    None => {
+                        series.push(Series { name: name.clone(), pts: vec![] });
+                        series.len() - 1
+                    }
+                };
+                let p = pt(row, yi)?;
+                series[i].pts.push(p);
+            }
+        }
+        None => {
+            for y in &spec.y {
+                let yi = col(y)?;
+                let pts = (0..grid.rows.len()).map(|r| pt(r, yi)).collect::<Result<Vec<_>, _>>()?;
+                series.push(Series { name: y.clone(), pts });
+            }
+        }
+    }
+    if series.len() > MAX_SERIES && spec.ty != ChartType::Heatmap && spec.highlight.is_empty() {
+        return Err(format!(
+            "{} series is more than a reader can tell apart; keep {MAX_SERIES}, or name one with highlight=",
+            series.len()
+        ));
+    }
+    if kind == XKind::Category {
+        for s in &mut series {
+            let mut slots: Vec<Option<Pt>> = vec![None; cats.len()];
+            for p in s.pts.iter().flatten() {
+                let slot = &mut slots[p.x as usize];
+                if slot.is_some() {
+                    return Err(format!("`{}` has more than one value for \"{}\"", s.name, cats[p.x as usize]));
+                }
+                *slot = Some(*p);
+            }
+            s.pts = slots;
+        }
+    } else if spec.ty == ChartType::Line {
+        for s in &mut series {
+            // Keep gaps where they are; sort only the known points.
+            let mut known: Vec<Pt> = s.pts.iter().flatten().copied().collect();
+            if known.windows(2).any(|w| w[1].x < w[0].x) {
+                known.sort_by(|a, b| a.x.total_cmp(&b.x));
+                s.pts = known.into_iter().map(Some).collect();
+            }
+        }
+    }
+    if series.iter().all(|s| s.pts.iter().all(Option::is_none)) {
+        return Err("every value is empty".into());
+    }
+    let from_zero = matches!(spec.ty, ChartType::Bar | ChartType::Histogram);
+    if from_zero && (spec.y_min.is_some_and(|v| v > 0.0) || spec.y_max.is_some_and(|v| v < 0.0)) {
+        return Err("bars are read by length, so their axis always includes zero; use type=dot instead".into());
+    }
+    if spec.stack && series.iter().any(|s| s.pts.iter().flatten().any(|p| p.y < 0.0)) {
+        return Err("negative values cannot be stacked".into());
+    }
+    if let (Some(a), Some(b)) = (spec.y_min, spec.y_max) {
+        if a >= b {
+            return Err("y-min must be below y-max".into());
+        }
+    }
+    let all = || series.iter().flat_map(|s| s.pts.iter().flatten());
+    let lo_all = all().map(|p| p.lo).fold(f64::MAX, f64::min);
+    let hi_all = all().map(|p| p.hi).fold(f64::MIN, f64::max);
+    if spec.y_min.is_some_and(|v| v > lo_all) || (!spec.stack && spec.y_max.is_some_and(|v| v < hi_all)) {
+        return Err(format!("the y range would hide data, which runs from {} to {}", fmt(lo_all), fmt(hi_all)));
+    }
+    for h in &spec.highlight {
+        if !series.iter().any(|s| s.name == *h) && !cats.contains(h) {
+            return Err(format!("highlight=\"{h}\" matches no series or category"));
+        }
+    }
+    Ok(Chart { spec, kind, cats, series, grid })
+}
+
+/// A readable number: thousands separators, no trailing zeros.
+pub fn fmt(v: f64) -> String {
+    let a = v.abs();
+    if a >= 1e15 || (a > 0.0 && a < 1e-4) {
+        return format!("{v:e}").replace('e', "×10^");
+    }
+    let dec = if a >= 100.0 {
+        0
+    } else if a >= 1.0 {
+        2
+    } else {
+        4
+    };
+    trim(&format!("{a:.dec$}"), v < 0.0, true)
+}
+
+fn trim(s: &str, neg: bool, strip: bool) -> String {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let frac = if strip { frac.trim_end_matches('0') } else { frac };
+    let mut out = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if !frac.is_empty() {
+        out.push('.');
+        out += frac;
+    }
+    if neg && out.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+        out.insert(0, '−');
+    }
+    out
+}
+
+fn tick_label(v: f64, step: f64, compact: bool) -> String {
+    if compact {
+        let (d, u) = if v.abs() >= 1e9 {
+            (1e9, "B")
+        } else if v.abs() >= 1e6 {
+            (1e6, "M")
+        } else if v.abs() >= 1e3 {
+            (1e3, "K")
+        } else {
+            (1.0, "")
+        };
+        return format!("{}{u}", fmt(v / d));
+    }
+    let dec = (-(step.log10().floor())).clamp(0.0, 8.0) as usize;
+    trim(&format!("{:.*}", dec, v.abs()), v < 0.0, false)
+}
+
+fn ticks(lo: f64, hi: f64, want: usize) -> (Vec<f64>, f64) {
+    let span = (hi - lo).max(1e-12);
+    let raw = span / want.max(1) as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw * 0.999).unwrap_or(mag * 10.0);
+    let a = (lo / step).floor() as i64;
+    let b = (hi / step).ceil() as i64;
+    ((a..=b.min(a + 40)).map(|i| i as f64 * step).collect(), step)
+}
+
+impl Chart {
+    /// Generated description used when the author gives none.
+    pub fn describe(&self) -> String {
+        if !self.spec.alt.is_empty() {
+            return self.spec.alt.clone();
+        }
+        let s = &self.spec;
+        let all: Vec<&Pt> = self.series.iter().flat_map(|x| x.pts.iter().flatten()).collect();
+        let lo = all.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+        let hi = all.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+        let y = if s.y_label.is_empty() { s.y[0].as_str() } else { &s.y_label };
+        let x = if s.x_label.is_empty() { s.x.as_str() } else { &s.x_label };
+        let names: Vec<&str> = self.series.iter().map(|x| x.name.as_str()).collect();
+        let mut d = format!("{} of {y} by {x}", s.ty.word());
+        if names.len() > 1 && s.ty != ChartType::Heatmap {
+            d += &format!(" for {}", names.join(", "));
+        }
+        d + &format!(". Values run from {} to {}.", fmt(lo), fmt(hi))
+    }
+
+    fn lit(&self, i: usize) -> bool {
+        self.spec.highlight.is_empty() || self.series.len() == 1 || self.spec.highlight.contains(&self.series[i].name)
+    }
+
+    fn paint(&self, i: usize) -> Paint {
+        if self.spec.highlight.is_empty() {
+            return Paint::Series(i.min(4) as u8);
+        }
+        match self.spec.highlight.iter().position(|h| *h == self.series[i].name) {
+            Some(p) => Paint::Series(p.min(4) as u8),
+            None if self.series.len() == 1 => Paint::Series(0),
+            None => Paint::Line,
+        }
+    }
+
+    /// Draw at a given size. `size` is the label size in the same units.
+    pub fn draw(&self, w: f64, h: Option<f64>, size: f64) -> Scene {
+        let h = h.unwrap_or(w * self.spec.aspect).max(size * 12.0);
+        let mut s = Scene { w, h, title: self.spec.title.clone(), desc: self.describe(), ..Default::default() };
+        if s.title.is_empty() {
+            s.title = self.spec.ty.word().into();
+        }
+        match self.spec.ty {
+            ChartType::Heatmap => self.heatmap(&mut s, size),
+            ChartType::Dot => self.hbars(&mut s, size, true),
+            ChartType::Bar if self.spec.horizontal => self.hbars(&mut s, size, false),
+            _ => self.xy(&mut s, size),
+        }
+        s
+    }
+
+    /// Title and unit line. Returns the y where the plot may start.
+    fn header(&self, s: &mut Scene, size: f64, extra: &str) -> f64 {
+        let mut y = 0.0;
+        if !self.spec.title.is_empty() {
+            for l in wrap(&self.spec.title, Font::SansSemi, size * 1.12, s.w) {
+                y += size * 1.35;
+                s.text(0.0, y, &l, size * 1.12, Font::SansSemi, Anchor::Start, Paint::Ink);
+            }
+            y += size * 0.3;
+        }
+        let mut unit = self.spec.y_label.clone();
+        if !self.spec.unit.is_empty() {
+            unit = if unit.is_empty() { self.spec.unit.clone() } else { format!("{unit} ({})", self.spec.unit) };
+        }
+        if !extra.is_empty() {
+            unit = if unit.is_empty() { extra.to_string() } else { format!("{unit}; {extra}") };
+        }
+        if !unit.is_empty() {
+            for l in wrap(&unit, Font::Sans, size, s.w) {
+                y += size * 1.25;
+                s.text(0.0, y, &l, size, Font::Sans, Anchor::Start, Paint::Muted);
+            }
+            y += size * 0.3;
+        }
+        y
+    }
+
+    /// Legend row with swatches shaped like the marks. Returns the new y.
+    fn legend(&self, s: &mut Scene, y: f64, size: f64, marks: bool) -> f64 {
+        let (mut x, mut y) = (0.0, y + size * 1.25);
+        for (i, se) in self.series.iter().enumerate() {
+            let tw = width(&se.name, Font::Sans, size);
+            if x > 0.0 && x + size * 1.3 + tw > s.w {
+                x = 0.0;
+                y += size * 1.45;
+            }
+            let p = self.paint(i);
+            if marks {
+                marker(s, i, x + size * 0.45, y - size * 0.34, size * 0.4, p);
+            } else if self.spec.ty == ChartType::Line {
+                s.line(x, y - size * 0.34, x + size * 0.9, y - size * 0.34, p, (size / 6.0).max(1.1));
+            } else {
+                s.push(Shape::Rect { x, y: y - size * 0.76, w: size * 0.82, h: size * 0.82, r: 0.0 }).fill(p);
+            }
+            s.text(x + size * 1.2, y, &se.name, size, Font::Sans, Anchor::Start, Paint::Ink);
+            x += size * 1.2 + tw + size * 1.5;
+        }
+        y + size * 0.55
+    }
+
+    fn xy(&self, s: &mut Scene, size: f64) {
+        let spec = &self.spec;
+        let bars = matches!(spec.ty, ChartType::Bar | ChartType::Histogram);
+        let multi = self.series.len() > 1;
+        let pts = || self.series.iter().flat_map(|x| x.pts.iter().flatten());
+        let mut lo = pts().map(|p| p.lo).fold(f64::MAX, f64::min);
+        let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
+        if spec.stack {
+            hi = (0..self.cats.len())
+                .map(|c| self.series.iter().filter_map(|x| x.pts[c]).map(|p| p.y).sum::<f64>())
+                .fold(0.0, f64::max);
+        }
+        for (v, _) in &spec.hline {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+        if bars || (spec.ty == ChartType::Line && lo >= 0.0 && lo < hi * 0.5) {
+            lo = lo.min(0.0);
+            hi = hi.max(0.0);
+        }
+        lo = spec.y_min.unwrap_or(lo);
+        hi = spec.y_max.unwrap_or(hi);
+        if hi <= lo {
+            hi = lo + lo.abs().max(1.0) * 0.1;
+        }
+        let want = ((s.h / size / 4.6) as usize).clamp(2, 6);
+        let (mut yt, step) = ticks(lo, hi, want);
+        if spec.y_min.is_some() {
+            yt.retain(|t| *t >= lo - step * 1e-6);
+        } else {
+            lo = yt[0];
+        }
+        if spec.y_max.is_some() {
+            yt.retain(|t| *t <= hi + step * 1e-6);
+        } else {
+            hi = *yt.last().unwrap();
+        }
+        let compact = yt.iter().any(|t| t.abs() >= 10_000.0);
+        let labels: Vec<String> = yt.iter().map(|t| tick_label(*t, step, compact)).collect();
+        let note = if !bars && lo > 0.0 { format!("axis starts at {}", fmt(lo)) } else { String::new() };
+        let mut top = self.header(s, size, &note);
+
+        let left = labels.iter().map(|l| width(l, Font::Sans, size)).fold(0.0, f64::max) + size * 0.7;
+        let mut right = size * 0.8;
+        let bottom_space = size * if spec.x_label.is_empty() { 2.0 } else { 3.5 };
+        // Direct labels at line ends when they do not collide; a legend otherwise.
+        let mut direct: Vec<usize> = vec![];
+        if multi && spec.ty == ChartType::Line {
+            let est = |v: f64| (s.h - bottom_space) - (v - lo) / (hi - lo) * (s.h - bottom_space - top - size);
+            let mut ends: Vec<(usize, f64)> = self
+                .series
+                .iter()
+                .enumerate()
+                .filter_map(|(i, x)| x.pts.iter().rev().flatten().next().map(|p| (i, est(p.y))))
+                .collect();
+            ends.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let clash = ends.windows(2).any(|w| w[1].1 - w[0].1 < size * 1.3);
+            let lw = ends.iter().map(|(i, _)| width(&self.series[*i].name, Font::SansSemi, size)).fold(0.0, f64::max);
+            if !clash && lw < s.w * 0.24 {
+                right = lw + size * 1.2;
+                direct = ends.into_iter().map(|e| e.0).collect();
+            }
+        }
+        if multi && direct.is_empty() {
+            top = self.legend(s, top, size, spec.ty == ChartType::Scatter);
+        }
+        top += size * 0.8;
+        let bottom = s.h - bottom_space;
+        let (pl, pr) = (left, s.w - right);
+        let sy = |v: f64| bottom - (v - lo) / (hi - lo) * (bottom - top);
+
+        for (t, l) in yt.iter().zip(&labels) {
+            let y = sy(*t);
+            let base = *t == 0.0 || (*t == yt[0] && lo > 0.0);
+            s.line(pl, y, pr, y, if base { Paint::Muted } else { Paint::Line }, 0.75).key(format!("grid:{l}"));
+            s.text(pl - size * 0.55, y + size * 0.35, l, size, Font::Sans, Anchor::End, Paint::Muted)
+                .key(format!("tick:{l}"));
+        }
+        let n_cat = self.cats.len().max(1) as f64;
+        let (xlo, xhi) = match self.kind {
+            XKind::Category => (0.0, n_cat),
+            _ => {
+                let mut a = pts().map(|p| p.x).fold(f64::MAX, f64::min);
+                let mut b = pts().map(|p| p.x).fold(f64::MIN, f64::max);
+                if spec.ty == ChartType::Scatter {
+                    let (t, _) = ticks(a, b, 6);
+                    a = t[0];
+                    b = *t.last().unwrap();
+                }
+                if b <= a {
+                    b = a + 1.0;
+                }
+                (a, b)
+            }
+        };
+        let line_cat = self.kind == XKind::Category && !bars;
+        let sx = |v: f64| {
+            if line_cat {
+                pl + (v + 0.5) / n_cat * (pr - pl)
+            } else {
+                pl + (v - xlo) / (xhi - xlo) * (pr - pl)
+            }
+        };
+        let baseline = bottom + size * 1.4;
+        match self.kind {
+            XKind::Category => {
+                let slot = (pr - pl) / n_cat;
+                let widest = self.cats.iter().map(|c| width(c, Font::Sans, size)).fold(0.0, f64::max);
+                let every = if widest + size * 0.5 <= slot {
+                    1
+                } else if self.cats.len() <= 10 {
+                    0
+                } else {
+                    ((widest + size) / slot).ceil() as usize
+                };
+                for (i, c) in self.cats.iter().enumerate() {
+                    let cx = pl + (i as f64 + 0.5) * slot;
+                    if every == 0 {
+                        for (k, l) in wrap(c, Font::Sans, size * 0.9, slot - size * 0.3).iter().take(2).enumerate() {
+                            s.text(cx, baseline + k as f64 * size, l, size * 0.9, Font::Sans, Anchor::Middle, Paint::Muted);
+                        }
+                    } else if i % every == 0 {
+                        s.text(cx, baseline, c, size, Font::Sans, Anchor::Middle, Paint::Muted);
+                    }
+                }
+            }
+            XKind::Number => {
+                let want = (((pr - pl) / (size * 6.5)) as usize).clamp(2, 9);
+                let (t, st) = ticks(xlo, xhi, want);
+                let year = xlo >= 1500.0 && xhi <= 2200.0 && st >= 1.0;
+                let compact = !year && t.iter().any(|t| t.abs() >= 10_000.0);
+                for v in t.iter().filter(|v| **v >= xlo - st * 1e-6 && **v <= xhi + st * 1e-6) {
+                    let l = if year { format!("{v}") } else { tick_label(*v, st, compact) };
+                    s.text(sx(*v), baseline, &l, size, Font::Sans, Anchor::Middle, Paint::Muted);
+                    s.line(sx(*v), bottom, sx(*v), bottom + size * 0.3, Paint::Muted, 0.75);
+                }
+            }
+            XKind::Date => {
+                let want = (((pr - pl) / (size * 7.5)) as usize).clamp(2, 8);
+                for (v, l) in date_ticks(xlo, xhi, want) {
+                    s.text(sx(v), baseline, &l, size, Font::Sans, Anchor::Middle, Paint::Muted);
+                    s.line(sx(v), bottom, sx(v), bottom + size * 0.3, Paint::Muted, 0.75);
+                }
+            }
+        }
+        if !spec.x_label.is_empty() {
+            let y = s.h - size * 0.35;
+            s.text(pr, y, &spec.x_label, size, Font::Sans, Anchor::End, Paint::Muted);
+        }
+        for (v, l) in &spec.hline {
+            let y = sy(*v);
+            s.line(pl, y, pr, y, Paint::Ink, 1.0).dash(true).key(format!("ref:{l}"));
+            if !l.is_empty() {
+                s.text(pr, y - size * 0.45, l, size, Font::SansItalic, Anchor::End, Paint::Ink);
+            }
+        }
+        for (v, l) in &spec.vline {
+            let pos = match self.kind {
+                XKind::Category => self.cats.iter().position(|c| c == v).map(|i| i as f64),
+                XKind::Number => number(v),
+                XKind::Date => date(v),
+            };
+            if let Some(p) = pos.filter(|p| self.kind == XKind::Category || (*p >= xlo && *p <= xhi)) {
+                let x = sx(p) + if bars { (pr - pl) / n_cat * 0.5 } else { 0.0 };
+                s.line(x, top - size * 0.3, x, bottom, Paint::Ink, 1.0).dash(true);
+                let end = x + width(l, Font::SansItalic, size) + size > pr;
+                let (tx, an) = if end { (x - size * 0.4, Anchor::End) } else { (x + size * 0.4, Anchor::Start) };
+                s.text(tx, top + size * 0.6, l, size, Font::SansItalic, an, Paint::Ink);
+            }
+        }
+        let xname = |p: &Pt| match self.kind {
+            XKind::Category => self.cats[p.x as usize].clone(),
+            XKind::Number => fmt(p.x).replace(',', ""),
+            XKind::Date => {
+                let (y, m, d) = civil(p.x);
+                format!("{d} {} {y}", MONTHS[(m - 1) as usize])
+            }
+        };
+        let tip = |se: &Series, p: &Pt| {
+            let iv = if p.lo < p.hi { format!(" ({} to {})", fmt(p.lo), fmt(p.hi)) } else { String::new() };
+            format!("{}, {}: {}{iv}", se.name, xname(p), fmt(p.y))
+        };
+        match spec.ty {
+            ChartType::Bar | ChartType::Histogram => {
+                let slot = (pr - pl) / n_cat;
+                let groups = if spec.stack { 1.0 } else { self.series.len() as f64 };
+                let band = if spec.ty == ChartType::Histogram {
+                    slot - (s.w / 500.0).max(0.6)
+                } else {
+                    (slot * 0.7).min(size * 6.0 * groups)
+                };
+                let gap = if groups > 1.0 { (size * 0.15).min(band / groups * 0.2) } else { 0.0 };
+                let bw = (band - gap * (groups - 1.0)) / groups;
+                let mut base = vec![0.0; self.cats.len()];
+                for (i, se) in self.series.iter().enumerate() {
+                    for (c, p) in se.pts.iter().enumerate() {
+                        let Some(p) = p else { continue };
+                        let x0 = pl + c as f64 * slot + (slot - band) / 2.0;
+                        let x = if spec.stack { x0 } else { x0 + i as f64 * (bw + gap) };
+                        let (a, b) = if spec.stack { (base[c], base[c] + p.y) } else { (0.0, p.y) };
+                        base[c] = b;
+                        let (y1, y2) = (sy(a.max(b)), sy(a.min(b)));
+                        let gap_px = if spec.stack && a > 0.0 { 1.0 } else { 0.0 };
+                        let cat = &self.cats[c];
+                        let lit = spec.highlight.is_empty()
+                            || spec.highlight.contains(&se.name)
+                            || spec.highlight.contains(cat);
+                        let paint = if !lit {
+                            Paint::Line
+                        } else if multi {
+                            self.paint(i)
+                        } else {
+                            Paint::Series(0)
+                        };
+                        s.push(Shape::Rect { x, y: y1, w: bw, h: (y2 - y1 - gap_px).max(0.0), r: 0.0 })
+                            .fill(paint)
+                            .key(format!("bar:{}:{cat}", se.name))
+                            .tip(tip(se, p));
+                        if p.lo < p.hi {
+                            whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4));
+                        } else if !spec.stack
+                            && (spec.values || (!multi && self.cats.len() <= 8 && spec.ty == ChartType::Bar))
+                        {
+                            let l = fmt(p.y);
+                            if width(&l, Font::Sans, size) < slot / groups {
+                                let y = if p.y < 0.0 { y2 + size * 1.15 } else { y1 - size * 0.4 };
+                                s.text(x + bw / 2.0, y, &l, size, Font::Sans, Anchor::Middle, Paint::Ink)
+                                    .key(format!("val:{}:{cat}", se.name));
+                            }
+                        }
+                    }
+                }
+            }
+            ChartType::Line => {
+                if spec.low.is_some() {
+                    for (i, se) in self.series.iter().enumerate() {
+                        for (r, run) in runs(&se.pts).iter().enumerate() {
+                            let mut path = vec![];
+                            for (k, p) in run.iter().enumerate() {
+                                path.push(if k == 0 { Seg::M(sx(p.x), sy(p.hi)) } else { Seg::L(sx(p.x), sy(p.hi)) });
+                            }
+                            for p in run.iter().rev() {
+                                path.push(Seg::L(sx(p.x), sy(p.lo)));
+                            }
+                            path.push(Seg::Z);
+                            s.push(Shape::Path(path))
+                                .fill(self.paint(i))
+                                .opacity(0.18)
+                                .key(format!("band:{}:{r}", se.name));
+                        }
+                    }
+                }
+                let sw = (size / 6.0).max(1.1);
+                let mut order: Vec<usize> = (0..self.series.len()).collect();
+                order.sort_by_key(|i| (self.lit(*i), std::cmp::Reverse(*i)));
+                for i in order {
+                    let se = &self.series[i];
+                    for (r, run) in runs(&se.pts).iter().enumerate() {
+                        let path = run
+                            .iter()
+                            .enumerate()
+                            .map(|(k, p)| if k == 0 { Seg::M(sx(p.x), sy(p.y)) } else { Seg::L(sx(p.x), sy(p.y)) })
+                            .collect();
+                        s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", se.name));
+                    }
+                    let few = se.pts.len() <= 12;
+                    let last = se.pts.iter().rposition(Option::is_some);
+                    for (k, p) in se.pts.iter().enumerate() {
+                        let Some(p) = p else { continue };
+                        if few || Some(k) == last {
+                            s.push(Shape::Circle { cx: sx(p.x), cy: sy(p.y), r: sw * 1.8 })
+                                .fill(self.paint(i))
+                                .stroke(Paint::Paper, sw * 0.8)
+                                .key(format!("pt:{}:{k}", se.name))
+                                .tip(tip(se, p));
+                        } else {
+                            // Invisible target so every value can still be inspected.
+                            s.push(Shape::Circle { cx: sx(p.x), cy: sy(p.y), r: sw * 2.5 })
+                                .fill(Paint::Paper)
+                                .opacity(0.0)
+                                .tip(tip(se, p));
+                        }
+                    }
+                }
+                for i in &direct {
+                    let se = &self.series[*i];
+                    if let Some(p) = se.pts.iter().rev().flatten().next() {
+                        let (font, paint) =
+                            if self.lit(*i) { (Font::SansSemi, Paint::Ink) } else { (Font::Sans, Paint::Muted) };
+                        s.text(pr + size * 0.7, sy(p.y) + size * 0.35, &se.name, size, font, Anchor::Start, paint)
+                            .key(format!("name:{}", se.name));
+                    }
+                }
+            }
+            ChartType::Scatter => {
+                let r = (size * 0.34).max(1.6);
+                for (i, se) in self.series.iter().enumerate() {
+                    for (k, p) in se.pts.iter().enumerate() {
+                        let Some(p) = p else { continue };
+                        if p.lo < p.hi {
+                            whisker(s, sx(p.x), sy(p.lo), sy(p.hi), r * 0.8);
+                        }
+                        let t = format!("{} ({}, {})", se.name, fmt(p.x), fmt(p.y));
+                        marker(s, i, sx(p.x), sy(p.y), r, self.paint(i)).key(format!("pt:{}:{k}", se.name)).tip(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Horizontal bars, or dots with intervals.
+    fn hbars(&self, s: &mut Scene, size: f64, dots: bool) {
+        let spec = &self.spec;
+        let multi = self.series.len() > 1;
+        let pts = || self.series.iter().flat_map(|x| x.pts.iter().flatten());
+        let mut lo = pts().map(|p| p.lo).fold(f64::MAX, f64::min);
+        let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
+        for (v, _) in &spec.hline {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+        if !dots || (lo >= 0.0 && lo < hi * 0.5) {
+            lo = lo.min(0.0);
+            hi = hi.max(0.0);
+        }
+        lo = spec.y_min.unwrap_or(lo);
+        hi = spec.y_max.unwrap_or(hi);
+        if hi <= lo {
+            hi = lo + 1.0;
+        }
+        let label_w = self.cats.iter().map(|c| width(c, Font::Sans, size)).fold(0.0, f64::max).min(s.w * 0.4);
+        let want = (((s.w - label_w) / (size * 7.0)) as usize).clamp(2, 6);
+        let (xt, step) = ticks(lo, hi, want);
+        if spec.y_min.is_none() {
+            lo = xt[0];
+        }
+        if spec.y_max.is_none() {
+            hi = *xt.last().unwrap();
+        }
+        let note = if lo > 0.0 { format!("axis starts at {}", fmt(lo)) } else { String::new() };
+        let mut top = self.header(s, size, &note);
+        if multi {
+            top = self.legend(s, top, size, dots);
+        }
+        top += size * 0.5;
+        let bottom = s.h - size * if spec.x_label.is_empty() { 1.8 } else { 3.3 };
+        let pl = label_w + size * 0.9;
+        let pr = s.w - size * 2.6;
+        let sx = |v: f64| pl + (v - lo) / (hi - lo) * (pr - pl);
+        let compact = xt.iter().any(|t| t.abs() >= 10_000.0);
+        for t in xt.iter().filter(|t| **t >= lo - 1e-9 && **t <= hi + 1e-9) {
+            let l = tick_label(*t, step, compact);
+            s.line(sx(*t), top, sx(*t), bottom, if *t == 0.0 { Paint::Muted } else { Paint::Line }, 0.75)
+                .key(format!("grid:{l}"));
+            s.text(sx(*t), bottom + size * 1.35, &l, size, Font::Sans, Anchor::Middle, Paint::Muted)
+                .key(format!("tick:{l}"));
+        }
+        for (v, l) in &spec.hline {
+            s.line(sx(*v), top, sx(*v), bottom, Paint::Ink, 1.0).dash(true);
+            if !l.is_empty() {
+                s.text(sx(*v) + size * 0.4, top + size * 0.3, l, size, Font::SansItalic, Anchor::Start, Paint::Ink);
+            }
+        }
+        let slot = (bottom - top) / self.cats.len() as f64;
+        let groups = self.series.len() as f64;
+        for (c, cat) in self.cats.iter().enumerate() {
+            let cy = top + (c as f64 + 0.5) * slot;
+            let lines = wrap(cat, Font::Sans, size, label_w + 0.5);
+            let lh = (lines.len() as f64 - 1.0) * size * 1.15;
+            let named = spec.highlight.contains(cat);
+            for (k, l) in lines.iter().enumerate() {
+                let font = if named { Font::SansSemi } else { Font::Sans };
+                let y = cy + size * 0.35 - lh / 2.0 + k as f64 * size * 1.15;
+                s.text(pl - size * 0.7, y, l, size, font, Anchor::End, Paint::Ink).key(format!("cat:{cat}:{k}"));
+            }
+            let band = (slot * 0.66).min(size * 2.2 * groups);
+            let bh = band / groups;
+            for (i, se) in self.series.iter().enumerate() {
+                let Some(p) = se.pts[c] else { continue };
+                let y = cy - band / 2.0 + (i as f64 + 0.5) * bh;
+                let lit = spec.highlight.is_empty() || named || spec.highlight.contains(&se.name);
+                let paint = match (lit, dots, multi) {
+                    (false, true, _) => Paint::Muted,
+                    (false, false, _) => Paint::Line,
+                    (true, _, true) => self.paint(i),
+                    (true, _, false) => Paint::Series(0),
+                };
+                let iv = if p.lo < p.hi { format!(" ({} to {})", fmt(p.lo), fmt(p.hi)) } else { String::new() };
+                let t = format!("{}, {cat}: {}{iv}", se.name, fmt(p.y));
+                if dots {
+                    if p.lo < p.hi {
+                        s.line(sx(p.lo), y, sx(p.hi), y, paint, (size / 5.5).max(1.2))
+                            .key(format!("iv:{}:{cat}", se.name));
+                    }
+                    marker(s, i, sx(p.y), y, size * 0.42, paint).key(format!("pt:{}:{cat}", se.name)).tip(t);
+                } else {
+                    let (a, b) = (sx(0f64.max(lo)), sx(p.y));
+                    s.push(Shape::Rect { x: a.min(b), y: y - bh * 0.45, w: (b - a).abs(), h: bh * 0.9, r: 0.0 })
+                        .fill(paint)
+                        .key(format!("bar:{}:{cat}", se.name))
+                        .tip(t);
+                    if p.lo < p.hi {
+                        s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1);
+                    } else if groups <= 3.0 {
+                        let l = fmt(p.y);
+                        let (tx, an) =
+                            if p.y < 0.0 { (b - size * 0.4, Anchor::End) } else { (b + size * 0.4, Anchor::Start) };
+                        s.text(tx, y + size * 0.35, &l, size, Font::Sans, an, Paint::Ink)
+                            .key(format!("val:{}:{cat}", se.name));
+                    }
+                }
+            }
+        }
+        if !spec.x_label.is_empty() {
+            let y = s.h - size * 0.35;
+            s.text(pr, y, &spec.x_label, size, Font::Sans, Anchor::End, Paint::Muted);
+        }
+    }
+
+    fn heatmap(&self, s: &mut Scene, size: f64) {
+        let top0 = self.header(s, size, "");
+        let vals: Vec<f64> = self.series.iter().flat_map(|x| x.pts.iter().flatten()).map(|p| p.y).collect();
+        let lo = vals.iter().copied().fold(f64::MAX, f64::min);
+        let hi = vals.iter().copied().fold(f64::MIN, f64::max);
+        let t = |v: f64| if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+        let label_w = self.series.iter().map(|x| width(&x.name, Font::Sans, size)).fold(0.0, f64::max).min(s.w * 0.35);
+        let pl = label_w + size * 0.8;
+        let top = top0 + size * 0.6;
+        let bottom = s.h - size * if self.spec.x_label.is_empty() { 1.8 } else { 3.3 };
+        let cw = (s.w - pl) / self.cats.len() as f64;
+        let ch = (bottom - top) / self.series.len() as f64;
+        for (r, se) in self.series.iter().enumerate() {
+            let y = top + r as f64 * ch;
+            s.text(pl - size * 0.6, y + ch / 2.0 + size * 0.35, &se.name, size, Font::Sans, Anchor::End, Paint::Ink);
+            for (c, p) in se.pts.iter().enumerate() {
+                let Some(p) = p else { continue };
+                let x = pl + c as f64 * cw;
+                s.push(Shape::Rect { x, y, w: (cw - 1.0).max(0.5), h: (ch - 1.0).max(0.5), r: 0.0 })
+                    .fill(Paint::Ramp(t(p.y)))
+                    .key(format!("cell:{}:{}", se.name, self.cats[c]))
+                    .tip(format!("{}, {}: {}", se.name, self.cats[c], fmt(p.y)));
+                let l = fmt(p.y);
+                if width(&l, Font::Sans, size) < cw - size * 0.5 && ch > size * 1.4 {
+                    let paint = Paint::OnRamp(t(p.y));
+                    s.text(x + cw / 2.0, y + ch / 2.0 + size * 0.35, &l, size, Font::Sans, Anchor::Middle, paint);
+                }
+            }
+        }
+        let widest = self.cats.iter().map(|c| width(c, Font::Sans, size)).fold(0.0, f64::max);
+        let every = ((widest + size * 0.6) / cw).ceil().max(1.0) as usize;
+        for (c, cat) in self.cats.iter().enumerate().filter(|(c, _)| c % every == 0) {
+            let x = pl + (c as f64 + 0.5) * cw;
+            s.text(x, bottom + size * 1.35, cat, size, Font::Sans, Anchor::Middle, Paint::Muted);
+        }
+        if !self.spec.x_label.is_empty() {
+            let (x, y) = (s.w, s.h - size * 0.35);
+            s.text(x, y, &self.spec.x_label, size, Font::Sans, Anchor::End, Paint::Muted);
+        }
+    }
+}
+
+/// Consecutive known points; a gap stays a gap.
+fn runs(pts: &[Option<Pt>]) -> Vec<Vec<Pt>> {
+    let mut out: Vec<Vec<Pt>> = vec![];
+    let mut open = false;
+    for p in pts {
+        match p {
+            Some(p) if open => out.last_mut().unwrap().push(*p),
+            Some(p) => {
+                out.push(vec![*p]);
+                open = true;
+            }
+            None => open = false,
+        }
+    }
+    out
+}
+
+fn whisker(s: &mut Scene, x: f64, y1: f64, y2: f64, cap: f64) {
+    s.line(x, y1, x, y2, Paint::Ink, 1.1);
+    s.line(x - cap, y1, x + cap, y1, Paint::Ink, 1.1);
+    s.line(x - cap, y2, x + cap, y2, Paint::Ink, 1.1);
+}
+
+/// A different shape per series, so color is never the only cue.
+fn marker(s: &mut Scene, i: usize, x: f64, y: f64, r: f64, p: Paint) -> &mut Item {
+    let poly = |pts: &[(f64, f64)]| {
+        let mut v: Vec<Seg> = pts
+            .iter()
+            .enumerate()
+            .map(|(k, (a, b))| if k == 0 { Seg::M(x + a * r, y + b * r) } else { Seg::L(x + a * r, y + b * r) })
+            .collect();
+        v.push(Seg::Z);
+        Shape::Path(v)
+    };
+    let shape = match i % 5 {
+        0 => Shape::Circle { cx: x, cy: y, r },
+        1 => poly(&[(-0.88, -0.88), (0.88, -0.88), (0.88, 0.88), (-0.88, 0.88)]),
+        2 => poly(&[(0.0, -1.2), (1.1, 0.8), (-1.1, 0.8)]),
+        3 => poly(&[(0.0, -1.25), (1.25, 0.0), (0.0, 1.25), (-1.25, 0.0)]),
+        _ => poly(&[(0.0, 1.2), (1.1, -0.8), (-1.1, -0.8)]),
+    };
+    s.push(shape).fill(p).stroke(Paint::Paper, r * 0.3)
+}
+
+fn date_ticks(lo: f64, hi: f64, want: usize) -> Vec<(f64, String)> {
+    let (y0, m0, _) = civil(lo);
+    let (y1, _, _) = civil(hi);
+    let months = (hi - lo) / 30.44;
+    if months < 1.5 {
+        let st = ((hi - lo) / want as f64).ceil().max(1.0);
+        let mut v = lo.ceil();
+        let mut out = vec![];
+        while v <= hi && out.len() < 40 {
+            let (_, m, d) = civil(v);
+            out.push((v, format!("{} {d}", MONTHS[(m - 1) as usize])));
+            v += st;
+        }
+        return out;
+    }
+    let step = [1, 2, 3, 6, 12, 24, 60, 120].into_iter().find(|s| months / *s as f64 <= want as f64).unwrap_or(240);
+    let mut out = vec![];
+    let mut y = if step > 12 { y0 / (step / 12) * (step / 12) } else { y0 };
+    let mut m = if step >= 12 { 1 } else { (m0 - 1) / step * step + 1 };
+    let mut last_year = i64::MIN;
+    while y <= y1 && out.len() < 60 {
+        let v = date(&format!("{y:04}-{m:02}")).unwrap_or(lo);
+        if v >= lo - 1.0 && v <= hi + 1.0 {
+            let l = if step >= 12 {
+                format!("{y}")
+            } else if y != last_year {
+                format!("{} {y}", MONTHS[(m - 1) as usize])
+            } else {
+                MONTHS[(m - 1) as usize].to_string()
+            };
+            last_year = y;
+            out.push((v, l));
+        }
+        m += step;
+        while m > 12 {
+            m -= 12;
+            y += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ink, Palette};
+
+    fn grid(t: &str) -> Grid {
+        Grid::from_csv(t.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn nonnumeric_cells_name_the_row() {
+        let e = build(ChartSpec::new(ChartType::Line), grid("x,y\n1,2\n2,oops\n")).unwrap_err();
+        assert!(e.contains("row 2") && e.contains("oops"), "{e}");
+    }
+
+    #[test]
+    fn bars_refuse_a_cropped_axis() {
+        let mut s = ChartSpec::new(ChartType::Bar);
+        s.y_min = Some(5.0);
+        assert!(build(s, grid("x,y\na,10\nb,12\n")).unwrap_err().contains("zero"));
+    }
+
+    #[test]
+    fn a_range_may_not_hide_data() {
+        let mut s = ChartSpec::new(ChartType::Line);
+        s.y_max = Some(5.0);
+        assert!(build(s, grid("x,y\n1,10\n2,12\n")).unwrap_err().contains("hide"));
+    }
+
+    #[test]
+    fn cropped_line_axis_says_so() {
+        let c = build(ChartSpec::new(ChartType::Line), grid("x,y\n1,90\n2,100\n")).unwrap();
+        let svg = c.draw(400.0, None, 10.0).svg(&Palette::light(&ink("texotli").unwrap()), false, "a");
+        assert!(svg.contains("axis starts at"), "{svg}");
+    }
+
+    #[test]
+    fn missing_values_leave_gaps() {
+        let c = build(ChartSpec::new(ChartType::Line), grid("x,y\n1,1\n2,\n3,3\n4,4\n")).unwrap();
+        assert_eq!(runs(&c.series[0].pts).len(), 2);
+    }
+
+    #[test]
+    fn too_many_series_is_refused() {
+        let g = grid("x,a,b,c,d,e,f\n1,1,1,1,1,1,1\n2,2,2,2,2,2,2\n");
+        assert!(build(ChartSpec::new(ChartType::Line), g).is_err());
+    }
+
+    #[test]
+    fn dates_round_trip() {
+        for t in ["2024-02-29", "1970-01-01", "1999-12-31"] {
+            let (y, m, d) = civil(date(t).unwrap());
+            assert_eq!(format!("{y:04}-{m:02}-{d:02}"), t);
+        }
+    }
+
+    #[test]
+    fn formats() {
+        assert_eq!(fmt(1234567.0), "1,234,567");
+        assert_eq!(fmt(0.25), "0.25");
+        assert_eq!(fmt(-3.10), "−3.1");
+        assert_eq!(tick_label(0.5, 0.5, false), "0.5");
+        assert_eq!(tick_label(-0.5, 0.5, false), "−0.5");
+        assert_eq!(tick_label(20000.0, 10000.0, true), "20K");
+    }
+
+    #[test]
+    fn every_type_draws_inside_its_box() {
+        for (ty, data) in [
+            (ChartType::Line, "x,a,b\n1,1,4\n2,3,2\n3,2,6\n"),
+            (ChartType::Scatter, "x,y\n1,1\n2,3\n3,2\n"),
+            (ChartType::Bar, "x,y\nalpha,1\nbeta,-3\ngamma,2\n"),
+            (ChartType::Dot, "x,y,lo,hi\nalpha,1,0,2\nbeta,3,1,5\n"),
+            (ChartType::Histogram, "bin,n\n0-1,4\n1-2,9\n"),
+            (ChartType::Heatmap, "x,r,v\na,p,1\nb,p,2\na,q,3\nb,q,4\n"),
+        ] {
+            let mut sp = ChartSpec::new(ty);
+            if ty == ChartType::Dot {
+                sp.low = Some("lo".into());
+                sp.high = Some("hi".into());
+            }
+            if ty == ChartType::Heatmap {
+                sp.series = Some("r".into());
+            }
+            let c = build(sp, grid(data)).unwrap();
+            for w in [320.0, 720.0] {
+                let s = c.draw(w, None, 11.0);
+                for it in &s.items {
+                    if let Shape::Rect { x, y, w: rw, h, .. } = it.shape {
+                        assert!(x >= -0.5 && x + rw <= w + 0.5 && y >= -0.5 && y + h <= s.h + 0.5, "{ty:?} {it:?}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/amatl-core", "crates/amatl-render", "crates/amatl"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tbosier/amatl"
+description = "A plain-text publishing language for papers, reports, talks and step-by-step explanations."
+
+[workspace.dependencies]
+amatl-core = { path = "crates/amatl-core" }
+amatl-render = { path = "crates/amatl-render" }
+typst = "=0.15.1"
+typst-pdf = "=0.15.1"
+typst-render = "=0.15.1"
+typst-svg = "=0.15.1"
+hayagriva = { version = "0.10", features = ["archive"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_yaml_ng = "0.10"
+csv = "1"
+ttf-parser = "0.25"
+roxmltree = "0.20"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

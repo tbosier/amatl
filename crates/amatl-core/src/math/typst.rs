@@ -1,0 +1,252 @@
+//! Typst math output. Every symbol is escaped, so no author text is ever read
+//! as Typst code.
+
+use super::symbols::Class;
+use super::{FracStyle, Limits, Math, MatrixKind, Node};
+
+/// Body of a Typst equation, without the dollar signs.
+pub fn write(m: &Math) -> String {
+    let mut s = String::new();
+    node(&m.node, &mut s, true);
+    s
+}
+
+/// A quoted Typst string.
+pub fn string(t: &str) -> String {
+    let mut s = String::with_capacity(t.len() + 2);
+    s.push('"');
+    for c in t.chars() {
+        match c {
+            '"' => s += "\\\"",
+            '\\' => s += "\\\\",
+            '\n' | '\t' | '\r' => s.push(' '),
+            c if c.is_control() => {}
+            c => s.push(c),
+        }
+    }
+    s.push('"');
+    s
+}
+
+/// One symbol, escaped for math mode.
+fn sym(c: char) -> String {
+    if c.is_ascii_punctuation() {
+        format!("\\{c}")
+    } else {
+        c.to_string()
+    }
+}
+
+fn syms(t: &str) -> String {
+    t.chars().map(sym).collect::<Vec<_>>().join(" ")
+}
+
+fn inner(n: &Node) -> String {
+    let mut s = String::new();
+    node(n, &mut s, false);
+    if s.trim().is_empty() {
+        "\"\"".into()
+    } else {
+        s
+    }
+}
+
+fn delim(t: &str) -> String {
+    if t.is_empty() {
+        "#none".into()
+    } else {
+        string(t)
+    }
+}
+
+fn node(n: &Node, s: &mut String, top: bool) {
+    match n {
+        Node::Row(v) => {
+            for c in v {
+                node(c, s, false);
+            }
+        }
+        Node::Sym { text, class, upright } => {
+            let latin = text.chars().count() == 1 && text.chars().all(char::is_alphabetic);
+            if text == "′" || text.starts_with('′') {
+                s.push_str(&format!(" {text} "));
+            } else if *upright && latin && *class == Class::Ord && text.chars().all(|c| (c as u32) < 0x2000) {
+                s.push_str(&format!(" upright({}) ", sym(text.chars().next().unwrap())));
+            } else {
+                let body = syms(text);
+                // Authors typing a bar next to a letter mean an ordinary symbol.
+                if text == "|" || text == "‖" {
+                    s.push_str(&format!(" class(\"normal\", {body}) "));
+                } else if text == ":" && *class == Class::Punct {
+                    s.push_str(&format!(" class(\"punctuation\", {body}) "));
+                } else {
+                    s.push_str(&format!(" {body} "));
+                }
+            }
+        }
+        Node::Num(t) => {
+            if t.contains(',') {
+                s.push_str(&string(t));
+            } else {
+                s.push_str(&format!(" {t} "));
+            }
+        }
+        Node::Text(t) => s.push_str(&string(t)),
+        Node::Func { name, limits } => {
+            let l = if *limits { ", limits: #true" } else { "" };
+            s.push_str(&format!(" op({}{l}) ", string(name)));
+        }
+        Node::Frac { num, den, style, bar } => {
+            let f = if *bar {
+                format!("frac({}, {})", inner(num), inner(den))
+            } else {
+                // binom without its own parentheses: the fence supplies them
+                format!("mat(delim: #none, {}; {})", inner(num), inner(den))
+            };
+            match style {
+                FracStyle::Auto => s.push_str(&format!(" {f} ")),
+                FracStyle::Display => s.push_str(&format!(" display({f}) ")),
+                FracStyle::Inline => s.push_str(&format!(" inline({f}) ")),
+            }
+        }
+        Node::Root { index, body } => match index {
+            Some(i) => s.push_str(&format!(" root({}, {}) ", inner(i), inner(body))),
+            None => s.push_str(&format!(" sqrt({}) ", inner(body))),
+        },
+        Node::Script { base, sub, sup, limits } => {
+            let mut b = inner(base);
+            match limits {
+                Limits::Always => b = format!("limits({b})"),
+                Limits::Never => b = format!("scripts({b})"),
+                Limits::Auto => {}
+            }
+            s.push_str(&format!(" attach({b}"));
+            if let Some(x) = sup {
+                s.push_str(&format!(", t: {}", inner(x)));
+            }
+            if let Some(x) = sub {
+                s.push_str(&format!(", b: {}", inner(x)));
+            }
+            s.push_str(") ");
+        }
+        Node::Fence { open, close, body } => {
+            s.push_str(&format!(" lr({} {} {}) ", fence(open, "opening"), inner(body), fence(close, "closing")));
+        }
+        Node::Big { ch, size, class } => {
+            let pct = [120, 180, 240, 300][(*size as usize).saturating_sub(1).min(3)];
+            let c = match class {
+                Class::Open => "opening",
+                Class::Close => "closing",
+                _ => "normal",
+            };
+            s.push_str(&format!(" class(\"{c}\", lr(size: #{pct}%, {})) ", syms(ch)));
+        }
+        Node::Accent { kind, body } => {
+            let b = inner(body);
+            s.push_str(&format!(" {}({b}) ", kind.typst()));
+        }
+        Node::Line { over, body } => {
+            s.push_str(&format!(" {}({}) ", if *over { "overline" } else { "underline" }, inner(body)))
+        }
+        Node::Brace { over, body, label } => {
+            let f = if *over { "overbrace" } else { "underbrace" };
+            match label {
+                Some(l) => s.push_str(&format!(" {f}({}, {}) ", inner(body), inner(l))),
+                None => s.push_str(&format!(" {f}({}) ", inner(body))),
+            }
+        }
+        Node::Stack { base, over, under } => {
+            s.push_str(&format!(" attach(limits({})", inner(base)));
+            if let Some(x) = over {
+                s.push_str(&format!(", t: {}", inner(x)));
+            }
+            if let Some(x) = under {
+                s.push_str(&format!(", b: {}", inner(x)));
+            }
+            s.push_str(") ");
+        }
+        Node::Matrix { rows, open, close, kind } => {
+            let aligned = matches!(kind, MatrixKind::Aligned | MatrixKind::Gathered);
+            if aligned && top {
+                for (i, r) in rows.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(" \\\n ");
+                    }
+                    s.push_str(&r.iter().map(inner_blank).collect::<Vec<_>>().join(" & "));
+                }
+            } else if *kind == MatrixKind::Cases {
+                let body: Vec<String> =
+                    rows.iter().map(|r| r.iter().map(inner_blank).collect::<Vec<_>>().join(" & quad ")).collect();
+                s.push_str(&format!(" cases({}) ", body.join(", ")));
+            } else {
+                let width = rows.iter().map(Vec::len).max().unwrap_or(1);
+                let body: Vec<String> = rows
+                    .iter()
+                    .map(|r| {
+                        let mut cells: Vec<String> = r.iter().map(inner).collect();
+                        cells.resize(width, "\"\"".into());
+                        cells.join(", ")
+                    })
+                    .collect();
+                let d = if open.is_empty() && close.is_empty() {
+                    "#none".to_string()
+                } else {
+                    format!("#({}, {})", raw_delim(open), raw_delim(close))
+                };
+                let gap = if aligned { ", column-gap: #0.15em, row-gap: #0.5em" } else { "" };
+                s.push_str(&format!(" mat(delim: {d}{gap}, {}) ", body.join("; ")));
+            }
+        }
+        Node::Space(w) => s.push_str(&format!(" #h({w:.4}em) ")),
+        Node::Display(d, body) => {
+            s.push_str(&format!(" {}({}) ", if *d { "display" } else { "inline" }, inner(body)))
+        }
+        Node::Boxed(body) => s.push_str(&format!(
+            " #box(stroke: 0.6pt, inset: (x: 5pt, y: 3pt), outset: (y: 2pt), $ {} $) ",
+            inner(body)
+        )),
+        Node::Key { body, .. } => node(body, s, top),
+    }
+}
+
+fn inner_blank(n: &Node) -> String {
+    let mut s = String::new();
+    node(n, &mut s, false);
+    s
+}
+
+fn raw_delim(t: &str) -> String {
+    let _ = delim;
+    if t.is_empty() {
+        "none".into()
+    } else {
+        string(t)
+    }
+}
+
+fn fence(t: &str, class: &str) -> String {
+    if t.is_empty() {
+        "".into()
+    } else {
+        format!("class(\"{class}\", {})", syms(t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::parse;
+
+    #[test]
+    fn author_text_is_never_code() {
+        let m = parse(r##"\text{"#panic()} + \#x"##).unwrap();
+        let t = super::write(&m);
+        assert!(t.contains(r##""\"#panic()""##), "{t}");
+        assert!(!t.contains(" #x"), "{t}");
+    }
+
+    #[test]
+    fn commas_do_not_split_arguments() {
+        let t = super::write(&parse(r"\frac{f(a,b)}{c}").unwrap());
+        assert!(t.contains("\\,"), "{t}");
+    }
+}
