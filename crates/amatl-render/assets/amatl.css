@@ -1,0 +1,247 @@
+/* Amatl. Colors arrive as custom properties set per theme by the compiler. */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;background:var(--paper);color:var(--ink);color-scheme:var(--scheme)}
+body{margin:0;font-family:var(--body);font-size:var(--size);line-height:var(--lh);font-kerning:normal;font-variant-numeric:var(--nums);text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.18em}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:1px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:-999px;top:0;background:var(--paper);padding:.5rem .8rem;font:600 .9rem/1 var(--sans);z-index:5}
+.skip:focus{left:.5rem;top:.5rem}
+
+/* The page: a reading column with room on both sides. */
+.doc{display:grid;grid-template-columns:[full-start] minmax(1.15rem,1fr) [wide-start] minmax(0,7.5rem) [text-start] min(var(--measure),calc(100% - 2.3rem)) [text-end] minmax(0,7.5rem) [wide-end] minmax(1.15rem,1fr) [full-end];padding:clamp(2.2rem,7vw,5.5rem) 0 6rem}
+.doc>*{grid-column:text;min-width:0}
+.doc>.wide{grid-column:wide}
+.doc p,.doc li{hyphens:auto;-webkit-hyphens:auto;text-wrap:pretty}
+.doc p{margin:0 0 .95em}
+@media (min-width:44rem){.justify .doc>p,.justify .doc>.thm p,.justify .doc .abstract p{text-align:justify}}
+
+/* Title block, with the register line running off the page. */
+.top{margin-bottom:2.6rem}
+.title{font-family:var(--display);font-weight:var(--display-weight);font-size:clamp(2rem,1.25rem + 3.4vw,3.05rem);line-height:1.08;letter-spacing:-.012em;margin:0;text-wrap:balance}
+.sub{font-family:var(--heading);font-size:clamp(1.15rem,1rem + .7vw,1.42rem);line-height:1.3;color:var(--muted);margin:.55rem 0 0;text-wrap:balance}
+.register{height:3px;background:var(--accent);margin:1.35rem calc(50% - 50vw) 1.1rem 0}
+.top .byline,.top .date{font:400 .95rem/1.45 var(--sans);margin:0;color:var(--ink)}
+.byline .aff{color:var(--muted)}
+.top .date{color:var(--muted);margin-top:.1rem}
+
+/* Headings. Monograph hangs its numbers in the margin. */
+h2,h3,h4,h5{font-family:var(--heading);font-weight:var(--heading-weight);line-height:1.22;margin:1.75em 0 .6em;position:relative;text-wrap:balance;scroll-margin-top:1.5rem}
+h2{font-size:1.5em;letter-spacing:-.006em}
+h3{font-size:1.2em;margin-top:1.6em}
+h4,h5{font-size:1em;margin-top:1.6em}
+.num{font-variant-numeric:tabular-nums lining-nums;color:var(--muted);font-weight:inherit;margin-right:.6em}
+@media (min-width:62rem){.hang h2 .num,.hang h3 .num,.hang h4 .num{position:absolute;right:100%;margin-right:1rem;text-align:right;white-space:nowrap}}
+.doc>h2:first-child{margin-top:0}
+
+/* Lists, quotes, rules, code. */
+ul,ol{padding-left:1.35em;margin:0 0 1em}
+li{margin:.25em 0}
+li>p{margin:0 0 .45em}
+li::marker{color:var(--muted)}
+blockquote{margin:1.3em 0;padding:0 0 0 1.3em;color:var(--ink);font-style:italic;position:relative}
+blockquote::before{content:"";position:absolute;left:0;top:.35em;bottom:.35em;width:1px;background:var(--ink)}
+hr{border:0;height:1px;background:var(--line);margin:2.2em 0}
+code,pre,kbd{font-family:var(--mono);font-size:.86em}
+:not(pre)>code{background:var(--wash);padding:.05em .16em;border-radius:2px;overflow-wrap:anywhere}
+pre{background:var(--wash);padding:1rem 1.15rem;margin:1.4em 0;overflow-x:auto;line-height:1.55;border-radius:2px;tab-size:4}
+pre code{font-size:.84rem}
+sup,sub{line-height:0}
+.sc{font-variant-caps:small-caps;letter-spacing:.02em}
+
+/* Math: native MathML in the math cut of XCharter. */
+math{font-family:var(--math);font-size:1.04em}
+.eq{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1rem;margin:1.15em 0;overflow-x:auto;overflow-y:hidden;scroll-margin-top:1.5rem}
+.eq math{display:block;justify-self:center;max-width:100%}
+.eqn{font-family:var(--body);font-variant-numeric:tabular-nums lining-nums;color:var(--ink)}
+.eq:not(:has(.eqn)){grid-template-columns:1fr}
+mrow.ol{border-top:.065em solid currentColor;padding-top:.08em}
+mrow.ul{border-bottom:.065em solid currentColor;padding-bottom:.08em}
+mrow.bx{border:.065em solid currentColor;padding:.18em .3em}
+mtable.al mtd:nth-child(odd){text-align:right;padding-right:0}
+mtable.al mtd:nth-child(even){text-align:left;padding-left:0}
+mtable.cs mtd{text-align:left;padding-right:1.1em}
+
+/* Figures, tables and captions. Captions sit in the sans, quieter. */
+figure{margin:2.1em 0;scroll-margin-top:1.5rem}
+figure img,figure svg{display:block;max-width:100%;height:auto;margin:0 auto}
+figcaption{font:400 .86rem/1.5 var(--sans);color:var(--muted);margin-top:.75em;text-wrap:pretty}
+figcaption .lab{color:var(--ink);font-weight:600;margin-right:.35em}
+.tbl figcaption{margin:0 0 .6em}
+.chart{container-type:inline-size}
+.chart svg{width:100%;overflow:visible}
+.chart .art{display:none}
+.chart .a4{display:block}
+@container (min-width:480px){.chart .a4{display:none}.chart .a3{display:block}}
+@container (min-width:620px){.chart .a3{display:none}.chart .a2{display:block}}
+@container (min-width:790px){.chart .a2{display:none}.chart .a1{display:block}}
+.pb{height:0}
+.data{margin-top:.6em;font:400 .82rem/1.4 var(--sans)}
+.data summary{cursor:pointer;color:var(--accent);width:max-content}
+.data summary:focus-visible{outline-offset:3px}
+.scroll{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;font:400 .9rem/1.4 var(--sans);font-variant-numeric:tabular-nums lining-nums;margin:0 auto 1.3em;min-width:min(100%,24rem)}
+th{text-align:left;font-weight:600;border-bottom:1.5px solid var(--ink);padding:.5em .9em .4em 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--line);padding:.42em .9em .42em 0;vertical-align:top}
+tr:last-child td{border-bottom:1.5px solid var(--ink)}
+th:last-child,td:last-child{padding-right:0}
+.r{text-align:right}.c{text-align:center}
+.data table{margin:.6em 0 0;font-size:.82rem}
+.diagram svg{max-height:70vh;width:auto}
+
+/* Callouts carry a mark and a word, never color alone. */
+.callout{background:var(--wash);padding:.95rem 1.15rem .3rem;margin:1.6em 0;border-radius:2px}
+.callout>.lab{display:flex;align-items:center;gap:.45em;font:600 .86rem/1.3 var(--sans);margin:0 0 .45em;color:var(--ink)}
+.callout.warning>.lab{color:var(--warn)}
+.callout>.lab svg{flex:none;width:.95em;height:.95em}
+.callout p{margin-bottom:.7em}
+
+/* Theorems: run-in labels, italic statements. */
+.thm{margin:1.5em 0;scroll-margin-top:1.5rem}
+.thm .lab{font-weight:700;font-style:normal}
+.thm .ttl{font-style:normal}
+.thm.it>p,.thm.it>ul,.thm.it>ol{font-style:italic}
+.thm.it em{font-style:normal}
+.proof .lab{font-style:italic;font-weight:400}
+.qed{float:right;margin-left:1em;color:var(--ink)}
+
+.abstract{margin:0 0 1.6rem;font-size:.95em}
+.abstract>.lab{font:600 .9rem/1.3 var(--sans);margin:0 0 .4em}
+@media (min-width:44rem){.abstract{padding:0 1.6rem}}
+
+/* Contents, notes, references. */
+.toc{margin:0 0 2.6rem;font:400 .95rem/1.5 var(--sans)}
+.toc>.lab{font-weight:600;margin:0 0 .4em}
+.toc ol{list-style:none;padding:0;margin:0}
+.toc ol ol{padding-left:1.6em}
+.toc a{color:var(--ink);text-decoration:none;display:inline-flex;gap:.55em}
+.toc a:hover{text-decoration:underline}
+.toc .num{margin:0;min-width:1.6em}
+.fn{font-size:.72em;vertical-align:super;line-height:0;margin-left:.05em}
+.fn a{text-decoration:none;font-family:var(--sans);font-variant-numeric:lining-nums;padding:0 .1em}
+.notes,.refs{margin-top:2.4rem;font-size:.92em}
+.notes h2,.refs h2{font-size:1.25em}
+.notes ol{padding-left:1.6em}
+.notes li{margin:.4em 0}
+.back{font-family:var(--sans);text-decoration:none;margin-left:.3em}
+.bib{list-style:none;padding:0;margin:0}
+.bib li{padding-left:1.6em;text-indent:-1.6em;margin:.5em 0;scroll-margin-top:1.5rem;overflow-wrap:anywhere}
+.bib.numeric li{display:grid;grid-template-columns:2.6em 1fr;padding:0;text-indent:0;gap:.3em}
+.bib.numeric .ff{font-variant-numeric:tabular-nums lining-nums}
+.colwrap{display:grid;gap:1.6rem;margin:1.4em 0}
+@media (max-width:40rem){.colwrap{grid-template-columns:1fr!important}}
+.colwrap>div>:first-child{margin-top:0}
+.appendix-mark{height:0;margin:3rem 0 0;border:0;border-top:1px solid var(--line)}
+.foot{grid-column:text;margin-top:4rem;font:400 .8rem/1.4 var(--sans);color:var(--muted)}
+.foot a{color:inherit}
+img{max-width:100%;height:auto}
+p img{vertical-align:middle;max-height:1.6em}
+
+/* Animations. Without script the frames read as a folded strip, like a
+   screenfold codex; with script they become one stage with steps. */
+.anim{--fold:var(--line)}
+.anim .stage{display:flex;gap:0;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:.4rem}
+.anim .frame{flex:0 0 min(86%,30rem);padding:0 1.2rem;border-left:1px dashed var(--fold);scroll-snap-align:start;min-width:0}
+.anim .frame:first-child{border-left:0;padding-left:0}
+.anim .ftitle{font:600 .86rem/1.3 var(--sans);margin:0 0 .6em;color:var(--muted)}
+.anim .ftitle .k{color:var(--ink);font-variant-numeric:tabular-nums}
+.anim .ctl{display:none}
+.js .anim .stage{display:grid;overflow:visible;padding:0}
+.js .anim .frame{grid-area:1/1;border:0;padding:0;visibility:hidden;opacity:0;transition:opacity var(--dur) ease,transform var(--dur) cubic-bezier(.2,.7,.2,1),visibility 0s linear var(--dur)}
+.js .anim .frame.on{visibility:visible;opacity:1;transition:opacity var(--dur) ease,transform var(--dur) cubic-bezier(.2,.7,.2,1),visibility 0s}
+.js .anim[data-transition=slide] .frame{transform:translateX(1.5rem)}
+.js .anim[data-transition=slide] .frame.on{transform:none}
+.js .anim[data-transition=slide] .frame.past{transform:translateX(-1.5rem)}
+.js .anim[data-transition=none] .frame,.js .anim[data-transition=morph] .frame{transition:none}
+.js .anim .ctl{display:flex;align-items:center;gap:.9rem;margin-top:.9rem;font:500 .86rem/1 var(--sans)}
+.anim [data-key]{transform-box:fill-box}
+.anim .hl{animation:hl calc(var(--dur) * 3) ease-out}
+@keyframes hl{from{background:var(--wash);outline:2px solid var(--accent)}to{outline:2px solid transparent}}
+.ctl button{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:2px;padding:.45em .75em;cursor:pointer;min-height:2.25rem}
+.ctl button:hover{border-color:var(--ink)}
+.ctl button:disabled{color:var(--muted);border-color:var(--line);cursor:default}
+.tally{display:flex;gap:5px;align-items:center}
+.tally i{width:7px;height:7px;border-radius:50%;background:var(--line);display:block}
+.tally i.on{background:var(--ink)}
+.tally i.done{background:var(--muted)}
+.count{color:var(--muted);font-variant-numeric:tabular-nums;margin-left:auto}
+@media (prefers-reduced-motion:reduce){.js .anim .frame{transition:none!important;transform:none!important}}
+
+/* Decks. Every size is a multiple of --u, one unit of a 960 by 540 slide,
+   so a slide reads the same at any width. */
+.deck{padding:2rem 1rem 4rem;display:grid;gap:2rem;justify-items:center;background:var(--surround);min-height:100vh}
+.slide{container-type:inline-size;width:min(100%,64rem);aspect-ratio:var(--aspect);position:relative;background:var(--paper);color:var(--ink);overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+.slide>.in{position:absolute;inset:0;--u:calc(100cqw / var(--grid-w));padding:calc(var(--u)*52) calc(var(--u)*64) calc(var(--u)*58);display:flex;flex-direction:column;font-size:calc(var(--u)*26);line-height:1.36}
+.slide h2{font-family:var(--display);font-weight:var(--display-weight);font-size:calc(var(--u)*40);line-height:1.1;margin:0 0 calc(var(--u)*28);letter-spacing:-.01em}
+.slide p,.slide li{margin:0 0 .5em;hyphens:manual;text-wrap:pretty}
+.slide ul,.slide ol{padding-left:1.15em;margin:0 0 .6em}
+.slide li{margin:0 0 .35em}
+.slide .body{flex:1;min-height:0;display:flex;flex-direction:column}
+.slide .body>.fill{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}
+.slide figure{margin:0 0 .6em;min-height:0;display:flex;flex-direction:column}
+.slide figure svg,.slide figure img{max-height:calc(var(--u)*330);width:auto;max-width:100%}
+.slide .chart svg{width:100%;max-height:none}
+.slide .chart .art{display:block}
+.slide figcaption{font-size:calc(var(--u)*17)}
+.slide pre{font-size:calc(var(--u)*19);padding:calc(var(--u)*14) calc(var(--u)*18);margin:0 0 .6em}
+.slide pre code{font-size:inherit}
+.slide table{font-size:calc(var(--u)*20)}
+.slide .eq{margin:.4em 0 .7em}
+.slide math{font-size:1.08em}
+.slide .callout{padding:calc(var(--u)*14) calc(var(--u)*18) calc(var(--u)*4)}
+.slide .callout>.lab{font-size:calc(var(--u)*16)}
+.slide .foot{position:absolute;left:calc(var(--u)*64);right:calc(var(--u)*64);bottom:calc(var(--u)*20);display:flex;justify-content:space-between;font:400 calc(var(--u)*13)/1 var(--sans);color:var(--muted);margin:0}
+.slide .colwrap{gap:calc(var(--u)*36);margin:0}
+.slide .anim .ctl{font-size:calc(var(--u)*14)}
+.slide.L-title,.slide.L-section{background:var(--fill);color:var(--on-fill)}
+.slide.L-title a,.slide.L-section a{color:var(--on-fill)}
+.slide.L-title .foot,.slide.L-section .foot{color:var(--on-fill)}
+.slide.L-title .in,.slide.L-section .in{justify-content:flex-end;padding-bottom:calc(var(--u)*78)}
+.slide.L-title h1{font-family:var(--display);font-weight:var(--display-weight);font-size:calc(var(--u)*58);line-height:1.04;margin:0;letter-spacing:-.016em;max-width:calc(var(--u)*760);text-wrap:balance}
+.slide.L-title .sub{color:inherit;font-size:calc(var(--u)*25);margin-top:calc(var(--u)*14);max-width:calc(var(--u)*720)}
+.slide.L-title .register{background:var(--on-fill);height:calc(var(--u)*4);margin:calc(var(--u)*30) calc(var(--u)*-64) calc(var(--u)*22) 0}
+.slide.L-title .byline,.slide.L-title .date{font-size:calc(var(--u)*19);color:inherit}
+.slide.L-title .byline .aff{color:inherit}
+.slide.L-section h2{font-size:calc(var(--u)*54);max-width:calc(var(--u)*760);margin:0}
+.slide.L-section .snum{font:600 calc(var(--u)*20)/1 var(--sans);margin:0 0 calc(var(--u)*18)}
+.slide.L-statement .in{justify-content:center}
+.slide.L-statement h2{font-size:calc(var(--u)*44);line-height:1.14;max-width:calc(var(--u)*780);margin:0 0 calc(var(--u)*22)}
+.slide.L-statement .body{flex:0 0 auto;color:var(--muted);font-size:calc(var(--u)*24)}
+.slide.L-figure h2{font-size:calc(var(--u)*26);margin-bottom:calc(var(--u)*14)}
+.slide.L-figure figure svg,.slide.L-figure figure img{max-height:calc(var(--u)*370)}
+.slide-notes{width:min(100%,64rem);margin-top:-1.3rem;font:400 .9rem/1.5 var(--sans);color:var(--ink)}
+.slide-notes summary{color:var(--muted);cursor:pointer}
+.js .present .slide-notes{display:none}
+.js .present{position:fixed;inset:0;padding:0;display:grid;place-items:center;gap:0;overflow:hidden}
+.js .present .slide{display:none;width:min(100vw,calc(100vh * var(--ar)));max-width:none;box-shadow:none}
+.js .present .slide.on{display:block}
+.js .present .step{visibility:hidden}
+.js .present .step.shown{visibility:visible}
+.js .present .step.shown.enter{animation:stepin .28s ease-out}
+@keyframes stepin{from{opacity:0}to{opacity:1}}
+.notes-panel{position:fixed;left:0;right:0;bottom:0;max-height:34vh;overflow:auto;background:var(--paper);color:var(--ink);border-top:1px solid var(--line);padding:1rem 1.4rem;font:400 1.05rem/1.5 var(--sans);display:none;z-index:3}
+.notes-panel.open{display:block}
+.deckbar{position:fixed;right:1rem;bottom:1rem;display:flex;gap:.5rem;z-index:4;font:500 .85rem/1 var(--sans)}
+.deckbar button{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:2px;padding:.55em .8em;cursor:pointer}
+.js .present~.deckbar{opacity:0;transition:opacity .2s}
+.js .present~.deckbar:hover,.js .present~.deckbar:focus-within{opacity:1}
+@media (prefers-reduced-motion:reduce){.js .present .step.shown.enter{animation:none}}
+
+/* Print: everything visible, light, and no controls. */
+@media print{
+  html{--paper:#fff;background:#fff}
+  .doc{display:block;padding:0}
+  .skip,.ctl,.deckbar,.notes-panel,.data,.slide-notes{display:none!important}
+  a{color:inherit;text-decoration:none}
+  h2,h3,h4{break-after:avoid}
+  figure,.eq,.thm,.callout,table,pre{break-inside:avoid}
+  .anim .stage{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));overflow:visible}
+  .anim .frame{visibility:visible!important;opacity:1!important;transform:none!important;grid-area:auto!important;border-left:1px dashed var(--fold)!important;padding:0 .8rem!important}
+  .anim[data-print=final] .frame:not(:last-child){display:none}
+  .chart .art{display:none!important}.chart .a2{display:block!important}
+  .pb{break-after:page}
+  .deck{display:block;padding:0;background:none}
+  .slide{width:100%;box-shadow:none;break-after:page;display:block!important}
+  .step{visibility:visible!important}
+}

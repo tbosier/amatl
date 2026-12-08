@@ -225,8 +225,16 @@ impl Scene {
                         Font::Serif => ("XCharter", 400, "normal"),
                         _ => ("Archivo", 400, "normal"),
                     };
-                    let fam =
-                        if css { String::from("Archivo,'XCharter',sans-serif") } else { family.to_string() };
+                    let fam = if css {
+                        let generic = match font {
+                            Font::Mono => "monospace",
+                            Font::Serif | Font::SerifItalic | Font::SerifBold | Font::SerifBoldItalic => "serif",
+                            _ => "sans-serif",
+                        };
+                        format!("'{family}',{generic}")
+                    } else {
+                        family.to_string()
+                    };
                     s += &format!(
                         "<text x=\"{}\" y=\"{}\" font-family=\"{fam}\" font-size=\"{}\" font-weight=\"{weight}\" font-style=\"{style}\" text-anchor=\"{anchor}\"{a}>{}</text>",
                         n(*x),

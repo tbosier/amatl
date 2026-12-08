@@ -1,1 +1,329 @@
-fn main() {}
+//! The `amatl` command.
+
+use amatl_core::assets::DirLoader;
+use amatl_core::meta::Kind;
+use amatl_core::{Diagnostic, Diags, Document, Severity};
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant, SystemTime};
+
+mod preview;
+
+#[derive(Parser)]
+#[command(name = "amatl", version, about = "Write once in plain text; publish as PDF, web page and PowerPoint.")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Start a new document from a template.
+    Init {
+        /// Folder to create. It must be empty or not exist yet.
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// What to start: paper, report, notes or deck.
+        #[arg(long, default_value = "paper")]
+        kind: Starter,
+    },
+    /// Compile a document to one or more formats.
+    Build {
+        file: PathBuf,
+        /// Formats, separated by commas: pdf, html, pptx. Decks default to all three.
+        #[arg(long, value_delimiter = ',')]
+        to: Vec<Format>,
+        /// Output folder. Defaults to `out` next to the document.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Use this theme instead of the one in the front matter.
+        #[arg(long)]
+        theme: Option<String>,
+        /// Treat warnings as errors.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Check a document and report problems without writing anything.
+    Check {
+        file: PathBuf,
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Serve a live HTML preview on this computer that rebuilds on save.
+    Preview {
+        file: PathBuf,
+        #[arg(long, default_value_t = 4317)]
+        port: u16,
+        #[arg(long)]
+        theme: Option<String>,
+    },
+    /// Report the version, bundled fonts and what this build can do.
+    Doctor,
+    /// Copy the bundled fonts and their licenses into a folder, for installing.
+    Fonts {
+        #[arg(default_value = "amatl-fonts")]
+        dir: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum, Debug)]
+enum Format {
+    Pdf,
+    Html,
+    Pptx,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Starter {
+    Paper,
+    Report,
+    Notes,
+    Deck,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let r = match cli.cmd {
+        Cmd::Init { dir, kind } => init(&dir, kind),
+        Cmd::Build { file, to, out, theme, strict } => build(&file, &to, out.as_deref(), theme.as_deref(), strict),
+        Cmd::Check { file, strict } => check(&file, strict),
+        Cmd::Preview { file, port, theme } => preview::serve(&file, port, theme),
+        Cmd::Doctor => doctor(),
+        Cmd::Fonts { dir } => fonts(&dir),
+    };
+    match r {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+pub struct Compiled {
+    pub doc: Document,
+    pub diags: Vec<Diagnostic>,
+    pub text: String,
+}
+
+/// Read, parse and resolve a document.
+pub fn compile(file: &Path, theme: Option<&str>) -> Result<Compiled, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", file.display()))?;
+    let text = text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text);
+    if let Some(t) = theme {
+        if !amatl_core::theme::exists(t) {
+            return Err(format!("no theme `{t}`; themes: {}", amatl_core::theme::NAMES.join(", ")));
+        }
+    }
+    let root = file.parent().map(Path::to_path_buf).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
+    let loader = DirLoader { root };
+    let d = Diags::default();
+    let doc = amatl_core::compile(&text, &loader, theme, &d);
+    Ok(Compiled { doc, diags: d.take(), text })
+}
+
+fn name(file: &Path) -> String {
+    file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into())
+}
+
+/// Print diagnostics; return true when the build must stop.
+fn report(file: &Path, c: &Compiled, extra: &[Diagnostic], strict: bool) -> bool {
+    let n = name(file);
+    let mut errors = 0;
+    let mut warnings = 0;
+    for d in c.diags.iter().chain(extra) {
+        eprint!("{}", d.render(&n, &c.text));
+        match d.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+        }
+    }
+    if errors + warnings > 0 {
+        let s = |k: usize, w: &str| if k == 1 { format!("1 {w}") } else { format!("{k} {w}s") };
+        eprintln!("{} and {}", s(errors, "error"), s(warnings, "warning"));
+    }
+    errors > 0 || (strict && warnings > 0)
+}
+
+fn check(file: &Path, strict: bool) -> Result<ExitCode, String> {
+    let c = compile(file, None)?;
+    if report(file, &c, &[], strict) {
+        return Ok(ExitCode::from(1));
+    }
+    if c.diags.is_empty() {
+        eprintln!("{}: no problems found", name(file));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, strict: bool) -> Result<ExitCode, String> {
+    let t0 = Instant::now();
+    let c = compile(file, theme)?;
+    let formats: Vec<Format> = if to.is_empty() {
+        if c.doc.meta.kind == Kind::Deck {
+            vec![Format::Html, Format::Pdf, Format::Pptx]
+        } else {
+            vec![Format::Html, Format::Pdf]
+        }
+    } else {
+        to.to_vec()
+    };
+    if report(file, &c, &[], strict) {
+        eprintln!("nothing was written");
+        return Ok(ExitCode::from(1));
+    }
+    let dir = match out {
+        Some(o) => o.to_path_buf(),
+        None => file.parent().unwrap_or(Path::new(".")).join("out"),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
+    let mut later: Vec<Diagnostic> = vec![];
+    let mut written = vec![];
+    for f in formats {
+        let (ext, bytes) = match f {
+            Format::Html => ("html", amatl_render::html::render(&c.doc).into_bytes()),
+            Format::Pdf => {
+                let (b, w) = amatl_render::pdf::pdf(&c.doc)?;
+                later.extend(w);
+                ("pdf", b)
+            }
+            Format::Pptx => {
+                let (b, w) = amatl_render::pptx::pptx(&c.doc)?;
+                later.extend(w);
+                ("pptx", b)
+            }
+        };
+        let path = dir.join(format!("{stem}.{ext}"));
+        write_atomic(&path, &bytes)?;
+        written.push((path, bytes.len()));
+    }
+    let stop = !later.is_empty() && {
+        let only = Compiled { doc: c.doc.clone(), diags: vec![], text: c.text.clone() };
+        report(file, &only, &later, strict)
+    };
+    for (p, n) in &written {
+        eprintln!("wrote {} ({})", p.display(), size(*n));
+    }
+    eprintln!("done in {:.1}s", t0.elapsed().as_secs_f64());
+    Ok(if stop { ExitCode::from(1) } else { ExitCode::SUCCESS })
+}
+
+fn size(n: usize) -> String {
+    if n >= 1 << 20 {
+        format!("{:.1} MB", n as f64 / (1 << 20) as f64)
+    } else {
+        format!("{} KB", (n + 1023) / 1024)
+    }
+}
+
+/// Write beside the target, then rename, so a reader never sees half a file.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension(format!("{}.part", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+const PAPER: &str = include_str!("../templates/paper.md");
+const REPORT: &str = include_str!("../templates/report.md");
+const NOTES: &str = include_str!("../templates/notes.md");
+const DECK: &str = include_str!("../templates/deck.md");
+const BIB: &str = include_str!("../templates/refs.bib");
+const DATA: &str = include_str!("../templates/data.csv");
+
+fn init(dir: &Path, kind: Starter) -> Result<ExitCode, String> {
+    let (file, body) = match kind {
+        Starter::Paper => ("paper.md", PAPER),
+        Starter::Report => ("report.md", REPORT),
+        Starter::Notes => ("notes.md", NOTES),
+        Starter::Deck => ("talk.md", DECK),
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    for (n, b) in [(file, body), ("refs.bib", BIB), ("data.csv", DATA)] {
+        let p = dir.join(n);
+        if p.exists() {
+            return Err(format!("{} already exists; nothing was changed", p.display()));
+        }
+        let _ = b;
+    }
+    for (n, b) in [(file, body), ("refs.bib", BIB), ("data.csv", DATA)] {
+        std::fs::write(dir.join(n), b).map_err(|e| format!("cannot write {n}: {e}"))?;
+    }
+    let shown = dir.join(file);
+    eprintln!("created {}, refs.bib and data.csv in {}", file, dir.display());
+    eprintln!("next: amatl preview {}", shown.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn doctor() -> Result<ExitCode, String> {
+    println!("amatl {}", env!("CARGO_PKG_VERSION"));
+    println!("outputs: pdf (Typst 0.15.1, embedded), html (self-contained), pptx (Office Open XML)");
+    println!("themes: {}", amatl_core::theme::NAMES.join(", "));
+    println!("citation styles: {}", amatl_core::cite::STYLES.iter().map(|s| s.0).collect::<Vec<_>>().join(", "));
+    println!("bundled fonts:");
+    for f in amatl_core::fonts::FONTS {
+        println!("  {:<22} {:<34} {:>4} KB", f.family, f.file, f.data.len() / 1024);
+    }
+    println!("network: never used; documents build offline");
+    println!("code execution: none; documents cannot run code");
+    match std::env::current_dir().and_then(|d| tempfile_probe(&d)) {
+        Ok(()) => println!("current folder: writable"),
+        Err(e) => println!("current folder: not writable ({e})"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn tempfile_probe(d: &Path) -> std::io::Result<()> {
+    let p = d.join(format!(".amatl-probe-{}", std::process::id()));
+    std::fs::write(&p, b"")?;
+    std::fs::remove_file(&p)
+}
+
+fn fonts(dir: &Path) -> Result<ExitCode, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    for f in amatl_core::fonts::FONTS {
+        std::fs::write(dir.join(f.file), f.data).map_err(|e| e.to_string())?;
+    }
+    for (n, t) in amatl_core::fonts::LICENSES {
+        std::fs::write(dir.join(n), t).map_err(|e| e.to_string())?;
+    }
+    eprintln!("copied {} fonts and their licenses to {}", amatl_core::fonts::FONTS.len(), dir.display());
+    eprintln!("install them so PowerPoint shows decks in the intended type");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Newest modification time under the document's folder, for watching.
+pub fn stamp(root: &Path) -> SystemTime {
+    fn walk(p: &Path, depth: usize, best: &mut SystemTime, budget: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            let name = e.file_name();
+            let n = name.to_string_lossy();
+            if n.starts_with('.') || n == "out" || n == "target" || n == "node_modules" {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                if depth < 3 {
+                    walk(&e.path(), depth + 1, best, budget);
+                }
+            } else if let Ok(t) = m.modified() {
+                if t > *best {
+                    *best = t;
+                }
+            }
+        }
+    }
+    let mut best = SystemTime::UNIX_EPOCH;
+    let mut budget = 5000;
+    walk(root, 0, &mut best, &mut budget);
+    best
+}
+
+pub const POLL: Duration = Duration::from_millis(350);

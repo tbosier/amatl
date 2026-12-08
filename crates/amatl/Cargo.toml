@@ -14,3 +14,5 @@ path = "src/main.rs"
 amatl-core.workspace = true
 amatl-render.workspace = true
 clap.workspace = true
+base64.workspace = true
+sha2.workspace = true

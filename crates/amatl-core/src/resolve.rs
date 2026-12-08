@@ -375,6 +375,9 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
         });
     });
     let _ = bad_cite;
+    // "Figure [@fig:a]" should not read "Figure Figure 1": when the author
+    // already wrote the word, the reference shows only the number.
+    each_run(doc, &mut |run| dedupe(run, &labels));
     let Some(lib) = lib else { return };
     if groups.is_empty() {
         return;
@@ -418,6 +421,54 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     }
 }
 
+fn words(kind: LabelKind) -> &'static [&'static str] {
+    match kind {
+        LabelKind::Figure => &["figure", "fig.", "figures", "figs."],
+        LabelKind::Table => &["table", "tab.", "tables"],
+        LabelKind::Equation => &["equation", "eq.", "equations", "eqs.", "eqn."],
+        LabelKind::Section => &["section", "sec.", "sections", "§", "slide"],
+        LabelKind::Appendix => &["appendix", "app."],
+        LabelKind::Theorem(TheoremKind::Theorem) => &["theorem", "thm."],
+        LabelKind::Theorem(TheoremKind::Lemma) => &["lemma"],
+        LabelKind::Theorem(TheoremKind::Proposition) => &["proposition", "prop."],
+        LabelKind::Theorem(TheoremKind::Corollary) => &["corollary", "cor."],
+        LabelKind::Theorem(TheoremKind::Definition) => &["definition", "def."],
+        LabelKind::Theorem(TheoremKind::Example) => &["example", "ex."],
+        LabelKind::Theorem(TheoremKind::Remark) => &["remark"],
+        LabelKind::Theorem(TheoremKind::Proof) => &["proof"],
+    }
+}
+
+fn dedupe(run: &mut [Inline], labels: &BTreeMap<String, Label>) {
+    for k in 0..run.len() {
+        match &mut run[k] {
+            Inline::Emph(v) | Inline::Strong(v) | Inline::Span(v) | Inline::Link { body: v, .. } => dedupe(v, labels),
+            _ => {}
+        }
+        if k == 0 {
+            continue;
+        }
+        let (before, after) = run.split_at_mut(k);
+        let Inline::Text(prev) = &before[k - 1] else { continue };
+        let Some(last) = prev.strip_suffix(' ').or_else(|| prev.strip_suffix('\u{a0}')).and_then(|p| p.split_whitespace().last()) else { continue };
+        let last = last.to_lowercase();
+        let fix = |r: &mut Inline| {
+            if let Inline::Ref { target, text } = r {
+                if let Some(l) = labels.get(target) {
+                    if !l.number.is_empty() && words(l.kind).contains(&last.as_str()) {
+                        *text = if l.kind == LabelKind::Equation { format!("({})", l.number) } else { l.number.clone() };
+                    }
+                }
+            }
+        };
+        match &mut after[0] {
+            r @ Inline::Ref { .. } => fix(r),
+            Inline::Span(v) => v.iter_mut().for_each(fix),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::assets::{Loader, NoFiles};
@@ -456,6 +507,14 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
         let s = texts(&doc);
         assert!(s.contains("Section 1, Equation (1), Lemma 2 and Theorem 1"), "{s}");
+    }
+
+    #[test]
+    fn written_words_are_not_repeated() {
+        let t = "$$\nx\n$$ {#eq:x}\n\n# A {#sec:a}\n\nEquation [@eq:x] and section [@sec:a], but [@eq:x] alone.\n";
+        let (doc, diags) = compile(t, &NoFiles);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(texts(&doc).contains("Equation (1) and section 1, but Equation (1) alone."), "{}", texts(&doc));
     }
 
     #[test]
