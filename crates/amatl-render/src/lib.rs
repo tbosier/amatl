@@ -98,6 +98,16 @@ mod tests {
     }
 
     #[test]
+    fn deck_footnotes_sit_on_their_slide() {
+        let d = doc("---\nkind: deck\n---\n\n# One\n\nA claim.[^a]\n\n[^a]: The source.\n\n---\n\n# Two\n\n$\\Pr(x)$\n");
+        let h = crate::html::render(&d);
+        let one = &h[h.find("Slide 1 of").unwrap()..h.find("Slide 2 of").unwrap()];
+        assert!(one.contains("<ol class=\"slide-fns\"><li value=\"1\">The source."), "{one}");
+        // Function names must not borrow the footnote marker's class.
+        assert!(!h.contains("<mi mathvariant=\"normal\" class=\"fn\""));
+    }
+
+    #[test]
     fn pptx_refuses_papers() {
         assert!(crate::pptx::pptx(&doc("# Hi\n")).unwrap_err().contains("kind: deck"));
     }

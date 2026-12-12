@@ -118,9 +118,14 @@
   }
   function go(d) {
     if (!deck.classList.contains("present")) return;
+    // Animation frames come first, as in the PDF and PowerPoint, where each
+    // frame is its own slide.
+    const fig = slides[s].querySelector("figure.anim");
+    const p = fig && players.get(fig);
+    if (p && (d > 0 ? p.i < p.n - 1 : p.i > 0)) { p.show(p.i + d); return; }
     const k = steps(slides[s]).length;
     if (d > 0) { if (step < k) { step++; render(true); return; } if (s < slides.length - 1) { s++; step = 0; render(false); } }
-    else { if (step > 0) { step--; render(false); return; } if (s > 0) { s--; step = steps(slides[s]).length; render(false); } }
+    else { if (step > 0) { step--; render(false); return; } if (s > 0) { s--; step = steps(slides[s]).length; const f = slides[s].querySelector("figure.anim"), q = f && players.get(f); if (q) q.show(q.n - 1); render(false); } }
   }
   function mode(present) {
     deck.classList.toggle("present", present);

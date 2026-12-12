@@ -299,6 +299,26 @@ impl W<'_> {
         o
     }
 
+    /// The body of footnote `n`, rendered with a fresh writer state for ids.
+    fn footnote(&self, n: usize) -> Option<String> {
+        let f = self.doc.footnotes.get(self.doc.footnote_order.get(n.checked_sub(1)?)?)?;
+        let mut inner = String::new();
+        let mut sub = W {
+            doc: self.doc,
+            pal: self.pal.clone(),
+            theme: self.theme.clone(),
+            deck: self.deck,
+            ids: self.ids.clone(),
+            used: HashSet::new(),
+            fn_seen: RefCell::new(HashMap::new()),
+            has_math: false,
+            has_code: false,
+            caps: HashMap::new(),
+        };
+        sub.blocks(&f.body, &mut inner);
+        Some(inner)
+    }
+
     fn endnotes(&self) -> String {
         let d = self.doc;
         if d.footnote_order.is_empty() {
@@ -306,23 +326,8 @@ impl W<'_> {
         }
         let mut o = String::from("<section class=\"notes\" aria-labelledby=\"notes-h\">\n<h2 id=\"notes-h\">Notes</h2>\n<ol>\n");
         // Footnote bodies are rendered with a fresh writer state for ids.
-        for (i, label) in d.footnote_order.iter().enumerate() {
-            let n = i + 1;
-            let Some(f) = d.footnotes.get(label) else { continue };
-            let mut inner = String::new();
-            let mut sub = W {
-                doc: self.doc,
-                pal: self.pal.clone(),
-                theme: self.theme.clone(),
-                deck: self.deck,
-                ids: self.ids.clone(),
-                used: HashSet::new(),
-                fn_seen: RefCell::new(HashMap::new()),
-                has_math: false,
-                has_code: false,
-                caps: HashMap::new(),
-            };
-            sub.blocks(&f.body, &mut inner);
+        for n in 1..=d.footnote_order.len() {
+            let Some(inner) = self.footnote(n) else { continue };
             let back = format!(" <a class=\"back\" href=\"#fnref-{n}-1\">Back</a>");
             // Put the back link inside the last paragraph when there is one.
             let inner = match inner.rfind("</p>") {
@@ -740,6 +745,7 @@ impl W<'_> {
             };
             let sid = s.id.clone().unwrap_or_else(|| format!("s{n}"));
             let _ = write!(o, "<section class=\"slide {layout}\" id=\"{}\" aria-roledescription=\"slide\" aria-label=\"Slide {n} of {total}\"><div class=\"in\">", attr(&sid));
+            let seen: HashSet<usize> = self.fn_seen.borrow().keys().copied().collect();
             if !s.title.is_empty() {
                 if s.layout == SlideLayout::Title {
                     let _ = write!(o, "<h1>{}</h1>", self.inl(&s.title));
@@ -757,6 +763,20 @@ impl W<'_> {
                 } else {
                     let _ = write!(o, "<div class=\"body\">{body}</div>");
                 }
+            }
+            // Footnotes first cited on this slide sit at its foot, as in the
+            // PDF and PowerPoint.
+            let mut here: Vec<usize> = self.fn_seen.borrow().keys().copied().filter(|k| !seen.contains(k)).collect();
+            here.sort_unstable();
+            if !here.is_empty() {
+                o += "<ol class=\"slide-fns\">";
+                for k in here {
+                    if let Some(body) = self.footnote(k) {
+                        let body = body.strip_prefix("<p>").and_then(|b| b.strip_suffix("</p>\n").or_else(|| b.strip_suffix("</p>"))).unwrap_or(&body).to_string();
+                        let _ = write!(o, "<li value=\"{k}\">{body}</li>");
+                    }
+                }
+                o += "</ol>";
             }
             if s.layout != SlideLayout::Title {
                 let _ = write!(o, "<p class=\"foot\"><span>{foot_title}</span><span>{n}</span></p>");

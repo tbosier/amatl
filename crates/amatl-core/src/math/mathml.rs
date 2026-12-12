@@ -92,9 +92,9 @@ fn node(n: &Node, s: &mut String) {
         }
         Node::Func { name, limits } => {
             if *limits {
-                mo(name, " movablelimits=\"true\" lspace=\"0.1667em\" rspace=\"0\" class=\"fn\"", s);
+                mo(name, " movablelimits=\"true\" lspace=\"0.1667em\" rspace=\"0\"", s);
             } else {
-                *s += &format!("<mi mathvariant=\"normal\" class=\"fn\">{}</mi>", text(name));
+                *s += &format!("<mi mathvariant=\"normal\">{}</mi>", text(name));
             }
         }
         Node::Frac { num, den, style, bar } => {
@@ -146,7 +146,7 @@ fn node(n: &Node, s: &mut String) {
             match (&**base, limits) {
                 (Node::Sym { text: t, class: Class::Op, .. }, Limits::Always) => mo(t, " movablelimits=\"false\"", s),
                 (Node::Func { name, .. }, _) if lim => {
-                    mo(name, " movablelimits=\"true\" lspace=\"0.1667em\" rspace=\"0\" class=\"fn\"", s)
+                    mo(name, " movablelimits=\"true\" lspace=\"0.1667em\" rspace=\"0\"", s)
                 }
                 _ => row(base, s),
             }
