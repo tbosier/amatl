@@ -2,6 +2,7 @@
 
 pub mod html;
 pub mod pdf;
+mod plan;
 pub mod pptx;
 
 #[cfg(test)]
@@ -45,6 +46,60 @@ mod tests {
         let b = h[a..].find("</script>").unwrap() + a;
         let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(h[a..b].as_bytes()));
         assert!(h.contains(&format!("'sha256-{hash}'")));
+    }
+
+    fn unzip(b: &[u8]) -> std::collections::BTreeMap<String, String> {
+        use std::io::Read;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let mut v = vec![];
+            f.read_to_end(&mut v).unwrap();
+            out.insert(f.name().unwrap().to_string(), String::from_utf8_lossy(&v).into_owned());
+        }
+        out
+    }
+
+    const DECK: &str = "---\nkind: deck\ntitle: Talk <x>\nauthor: Ada\n---\n\n# One $x^2$\n\nSee [the site](https://example.com) and [bad](javascript:alert(1)).\n\n$$\na = b + c\n$$ {#eq:a}\n\n::: reveal\nLater\n:::\n\n::: notes\nSay hi.\n:::\n\n---\n\n# Two\n\n:::: animation {transition=morph}\n::: frame\n$\\key{a}{x}$\n:::\n::: frame\n$\\key{a}{x} + 1$\n:::\n::::\n\n---\n\n# Three\n\n| a | b |\n|---|--:|\n| x | 1 |\n";
+
+    #[test]
+    fn pptx_package() {
+        let d = doc(DECK);
+        let (bytes, warnings) = crate::pptx::pptx(&d).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let f = unzip(&bytes);
+        // Title slide, slide one, two animation frames, slide three.
+        let slides: Vec<_> = f.keys().filter(|k| k.starts_with("ppt/slides/slide")).collect();
+        assert_eq!(slides.len(), 5, "{slides:?}");
+        assert!(f["ppt/slides/slide1.xml"].contains("Talk &lt;x&gt;"));
+        let s2 = &f["ppt/slides/slide2.xml"];
+        assert!(s2.contains("<p:ph type=\"title\"/>"));
+        assert!(s2.contains("<a14:m>") && s2.contains("<mc:Fallback>"), "equation needs Office Math and a fallback");
+        assert!(s2.contains("<m:oMathPara"));
+        assert!(s2.contains("<p:timing>") && s2.contains("presetClass=\"entr\""), "reveal must animate");
+        assert!(!s2.contains("javascript"));
+        let r2 = &f["ppt/slides/_rels/slide2.xml.rels"];
+        assert!(r2.contains("https://example.com") && r2.contains("TargetMode=\"External\""));
+        assert!(!r2.contains("javascript"));
+        assert!(r2.contains("notesSlide") && f["ppt/notesSlides/notesSlide2.xml"].contains("Say hi."));
+        assert!(r2.contains("../media/image"), "equation fallback picture");
+        assert!(f["ppt/slides/slide4.xml"].contains("p159:morph"), "second frame morphs in");
+        assert!(!f["ppt/slides/slide3.xml"].contains("<p:transition"), "first frame does not");
+        assert!(f["ppt/slides/slide5.xml"].contains("<a:tbl>"));
+        assert!(f["[Content_Types].xml"].contains("/ppt/notesSlides/notesSlide2.xml"));
+    }
+
+    #[test]
+    fn pptx_is_deterministic() {
+        let a = crate::pptx::pptx(&doc(DECK)).unwrap().0;
+        let b = crate::pptx::pptx(&doc(DECK)).unwrap().0;
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn pptx_refuses_papers() {
+        assert!(crate::pptx::pptx(&doc("# Hi\n")).unwrap_err().contains("kind: deck"));
     }
 
     #[test]

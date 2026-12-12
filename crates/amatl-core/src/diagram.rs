@@ -350,10 +350,20 @@ impl DiagramSpec {
         let extent = |b: &Placed| if down { (b.h, b.w) } else { (b.w, b.h) };
         let mut main_at = vec![0.0; depth];
         let mut acc = 0.0;
+        // A gap must also hold the widest edge label that sits in it.
+        let mut label_need = vec![0.0f64; depth];
+        for e in &self.edges {
+            if e.label.is_empty() || layer[e.to] != layer[e.from] + 1 {
+                continue;
+            }
+            let lw = width(&e.label, Font::SansItalic, size * 0.9) + size * 0.6;
+            let need = if down { size * 3.0 } else { lw + size * 2.4 };
+            label_need[layer[e.from]] = label_need[layer[e.from]].max(need);
+        }
         for l in 0..depth {
             main_at[l] = acc;
             let m = rows[l].iter().map(|v| extent(&boxes[*v]).0).fold(0.0, f64::max);
-            acc += m + gap_main;
+            acc += m + gap_main.max(label_need[l]);
         }
         let row_len: Vec<f64> = rows
             .iter()
@@ -522,6 +532,28 @@ mod tests {
         let d = parse("\"Observed data\" -> \"Statistical model\" -> \"Decision\"\n").unwrap();
         assert_eq!(d.nodes.len(), 3);
         assert_eq!(d.edges.len(), 2);
+    }
+
+    #[test]
+    fn edge_labels_clear_the_boxes() {
+        let d = parse("\"Posterior\" -> \"Ship or wait\": \"P(B > A), lift and more\"").unwrap();
+        let sc = d.draw(800.0, 17.0);
+        let rects: Vec<(f64, f64, f64, f64, bool)> = sc
+            .items
+            .iter()
+            .filter_map(|it| match it.shape {
+                Shape::Rect { x, y, w, h, .. } => Some((x, y, w, h, it.key.starts_with("node:"))),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<_> = rects.iter().filter(|r| !r.4).collect();
+        assert!(!labels.is_empty());
+        for l in labels {
+            for n in rects.iter().filter(|r| r.4) {
+                let apart = l.0 + l.2 <= n.0 || n.0 + n.2 <= l.0 || l.1 + l.3 <= n.1 || n.1 + n.3 <= l.1;
+                assert!(apart, "label {l:?} overlaps node {n:?}");
+            }
+        }
     }
 
     #[test]

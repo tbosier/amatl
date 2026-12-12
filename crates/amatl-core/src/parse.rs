@@ -424,7 +424,7 @@ impl<'a> Parser<'a> {
                         self.diags.push(
                             Diagnostic::error("N112", format!("block `{name}` is never closed"))
                                 .at(pos + lead..pos + lead + n + name.len() + 1)
-                                .help(format!("end it with a line of exactly {n} colons")),
+                                .help(format!("end it with a line of exactly {n} colons. A block inside another needs fewer colons than the one around it, as in :::: columns around ::: column")),
                         );
                         (to, to)
                     }

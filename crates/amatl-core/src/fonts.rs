@@ -118,6 +118,12 @@ pub fn wrap(text: &str, font: Font, size: f64, max: f64) -> Vec<String> {
     lines
 }
 
+/// Ascender as a fraction of the font size, for placing text by baseline.
+pub fn ascent(font: Font) -> f64 {
+    let f = face(font);
+    f.ascender() as f64 / f.units_per_em() as f64
+}
+
 pub fn has_glyph(c: char, font: Font) -> bool {
     c.is_whitespace() || face(font).glyph_index(c).is_some()
 }

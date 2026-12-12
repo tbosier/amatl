@@ -206,6 +206,9 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
     };
     for (p, n) in &written {
         eprintln!("wrote {} ({})", p.display(), size(*n));
+        if p.extension().is_some_and(|e| e == "pptx") && !c.doc.meta.pptx_safe_fonts {
+            eprintln!("note: the PowerPoint file uses the Amatl fonts. Install them where it will be shown (`amatl fonts DIR` copies them out), or set `pptx-fonts: safe`");
+        }
     }
     eprintln!("done in {:.1}s", t0.elapsed().as_secs_f64());
     Ok(if stop { ExitCode::from(1) } else { ExitCode::SUCCESS })

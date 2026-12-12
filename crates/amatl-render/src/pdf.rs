@@ -95,6 +95,37 @@ pub fn png(p: &Paged, page: usize, scale: f32) -> Option<Vec<u8>> {
     px.encode_png().ok()
 }
 
+/// Compile a small piece of Typst on a page that fits it, and return a PNG
+/// with the page size in points. PowerPoint uses these as picture fallbacks
+/// for equations and SVG images, and the size drives slide layout.
+pub(crate) fn snippet(body: &str, files: Vec<(String, Vec<u8>)>, scale: f32) -> Result<(Vec<u8>, f64, f64), String> {
+    let src = format!("#set page(width: auto, height: auto, margin: 0pt, fill: none)\n{body}");
+    let world = Closed::new(src, files);
+    let pd = typst::compile::<PagedDocument>(&world)
+        .output
+        .map_err(|e| format!("could not draw a picture fallback: {}", e.first().map(|x| x.message.as_str()).unwrap_or("")))?;
+    let pg = pd.pages().first().ok_or("could not draw a picture fallback: empty page")?;
+    let size = pg.frame.size();
+    let px = typst_render::render(pg, &typst_render::RenderOptions { pixel_per_pt: typst::utils::Scalar::new(scale as f64), ..Default::default() });
+    let png = px.encode_png().map_err(|e| format!("could not encode a picture fallback: {e}"))?;
+    Ok((png, size.x.to_pt(), size.y.to_pt()))
+}
+
+/// Display math as a transparent PNG, with its size in points.
+pub(crate) fn math_png(m: &amatl_core::math::Math, size: f64, color: Rgb) -> Result<(Vec<u8>, f64, f64), String> {
+    let body = format!(
+        "#set text(font: (\"XCharter\", \"XCharter Math\"), size: {size:.2}pt, fill: {})\n#show math.equation: set text(font: \"XCharter Math\")\n$ {} $",
+        col(color),
+        tmath::write(m).trim()
+    );
+    snippet(&body, vec![], 4.0)
+}
+
+/// An SVG drawn to PNG at a width in points.
+pub(crate) fn svg_png(svg: &[u8], width: f64) -> Result<(Vec<u8>, f64, f64), String> {
+    snippet(&format!("#image(\"/a.svg\", width: {width:.2}pt)"), vec![("/a.svg".into(), svg.to_vec())], 2.0)
+}
+
 // --------------------------------------------------------------------- world
 
 struct Closed {
@@ -227,6 +258,7 @@ struct T<'a> {
     pal: Palette,
     theme: Theme,
     deck: bool,
+    caps: HashMap<usize, f64>,
     /// Width available to the block being written, in points.
     width: f64,
     /// Body size in points, for chart labels.
@@ -241,7 +273,8 @@ fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize) {
     let theme = theme::get(&doc.meta.theme);
     let pal = theme.palette(&doc.meta.ink);
     let deck = doc.meta.kind == Kind::Deck;
-    let mut t = T { doc, pal, theme, deck, width: 0.0, size: 0.0, labels: HashMap::new(), files: vec![], fn_done: Default::default() };
+    let caps = if deck { crate::plan::chart_caps(doc, if doc.meta.four_by_three { 720.0 } else { 960.0 }) } else { HashMap::new() };
+    let mut t = T { doc, pal, theme, deck, caps, width: 0.0, size: 0.0, labels: HashMap::new(), files: vec![], fn_done: Default::default() };
     // Every id gets a short, safe Typst label.
     let mut n = 0;
     let mut add = |id: &str, m: &mut HashMap<String, usize>| {
@@ -554,7 +587,8 @@ impl T<'_> {
                 let w = self.width;
                 let (scene, shown) = match (&visual.chart, &visual.diagram) {
                     (Some(c), _) => {
-                        let h = if self.deck { Some((w * c.spec.aspect).min(250.0)) } else { None };
+                        // Slide units are 0.75pt in both slide sizes.
+                        let h = if self.deck { Some((w * c.spec.aspect).min(self.caps.get(&visual.uid).copied().unwrap_or(330.0) * 0.75)) } else { None };
                         (c.draw(w, h, self.chart_size()), w)
                     }
                     (None, Some(d)) => {
@@ -702,8 +736,9 @@ impl T<'_> {
                 _ => "left",
             })
             .collect();
+        let pad = if self.deck { "7 * U" } else { "3.6pt" };
         let mut s = format!(
-            "#table(columns: {n}, align: ({},), stroke: none, inset: (x: 0pt, y: 3.6pt), column-gutter: 1.1em, table.hline(stroke: 0.8pt + INK),",
+            "#table(columns: {n}, align: ({},), stroke: none, inset: (x: 0pt, y: {pad}), column-gutter: 1.1em, table.hline(stroke: 0.8pt + INK),",
             al.join(", ")
         );
         if !t.head.is_empty() {

@@ -16,6 +16,7 @@ pub enum Paint {
     Accent,
     Fill,
     OnFill,
+    Warn,
     Series(u8),
     /// Sequential ramp, 0 to 1.
     Ramp(f64),
@@ -35,6 +36,7 @@ impl Paint {
             Paint::Accent => p.accent,
             Paint::Fill => p.fill,
             Paint::OnFill => p.on_fill,
+            Paint::Warn => p.warn,
             Paint::Series(i) => p.series[(i as usize).min(4)],
             Paint::Ramp(t) => ramp(p, t),
             Paint::OnRamp(t) => {
@@ -59,6 +61,7 @@ impl Paint {
             Paint::Accent => "var(--accent)".into(),
             Paint::Fill => "var(--fill)".into(),
             Paint::OnFill => "var(--on-fill)".into(),
+            Paint::Warn => "var(--warn)".into(),
             Paint::Series(i) => format!("var(--s{})", i.min(4) + 1),
             p2 => p2.rgb(p).unwrap().css(),
         }

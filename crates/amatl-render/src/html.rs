@@ -29,7 +29,7 @@ pub fn render(doc: &Document) -> String {
     let theme = theme::get(&doc.meta.theme);
     let pal = theme.palette(&doc.meta.ink);
     let deck = doc.meta.kind == Kind::Deck;
-    let mut w = W { doc, pal, theme, deck, ids: HashMap::new(), used: HashSet::new(), fn_seen: RefCell::new(HashMap::new()), has_math: false, has_code: false };
+    let mut w = W { doc, pal, theme, deck, ids: HashMap::new(), used: HashSet::new(), fn_seen: RefCell::new(HashMap::new()), has_math: false, has_code: false, caps: if deck { crate::plan::chart_caps(doc, if doc.meta.four_by_three { 720.0 } else { 960.0 }) } else { HashMap::new() } };
     w.assign_ids();
     let body = if deck { w.deck() } else { w.article() };
     w.has_math = body.contains("<math");
@@ -49,6 +49,7 @@ struct W<'a> {
     fn_seen: RefCell<HashMap<usize, usize>>,
     has_math: bool,
     has_code: bool,
+    caps: HashMap<usize, f64>,
 }
 
 fn slug(s: &str) -> String {
@@ -319,6 +320,7 @@ impl W<'_> {
                 fn_seen: RefCell::new(HashMap::new()),
                 has_math: false,
                 has_code: false,
+                caps: HashMap::new(),
             };
             sub.blocks(&f.body, &mut inner);
             let back = format!(" <a class=\"back\" href=\"#fnref-{n}-1\">Back</a>");
@@ -525,7 +527,7 @@ impl W<'_> {
         let wide = if self.deck { "" } else { " wide" };
         let _ = write!(o, "<figure class=\"chart{wide}\"{id}>");
         if self.deck {
-            let s = c.draw(832.0, Some(self.slide_chart_h(c)), 17.0);
+            let s = c.draw(832.0, Some(self.slide_chart_h(c, v.uid)), 17.0);
             let _ = write!(o, "<div class=\"art\">{}</div>", s.svg(&self.pal, true, &format!("v{}", v.uid)));
         } else {
             for (k, (w, size)) in ARTS.iter().enumerate() {
@@ -540,8 +542,8 @@ impl W<'_> {
         o.push_str("</figure>\n");
     }
 
-    fn slide_chart_h(&self, c: &amatl_core::chart::Chart) -> f64 {
-        (832.0 * c.spec.aspect).min(330.0)
+    fn slide_chart_h(&self, c: &amatl_core::chart::Chart, uid: usize) -> f64 {
+        (832.0 * c.spec.aspect).min(self.caps.get(&uid).copied().unwrap_or(330.0))
     }
 
     fn theorem(&mut self, kind: TheoremKind, title: &[Inline], body: &[Block], number: &Option<String>, id: &str, o: &mut String) {
