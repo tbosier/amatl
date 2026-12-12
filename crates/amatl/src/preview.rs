@@ -57,7 +57,11 @@ pub fn serve(file: &Path, port: u16, theme: Option<String>) -> Result<ExitCode, 
     let file: PathBuf = file.to_path_buf();
     let root = file.parent().map(Path::to_path_buf).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
     let state = Arc::new(Mutex::new(State { version: 1, html: render(&file, theme.as_deref()) }));
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}; try --port"))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => format!("port {port} is already in use; pick another with --port"),
+        std::io::ErrorKind::PermissionDenied => format!("this system does not allow listening on 127.0.0.1:{port} ({e}); `amatl build` still works"),
+        _ => format!("cannot listen on 127.0.0.1:{port}: {e}"),
+    })?;
     eprintln!("previewing {} at http://127.0.0.1:{port}/ (Ctrl-C to stop)", file.display());
     {
         let state = state.clone();

@@ -298,6 +298,14 @@ fn fonts(dir: &Path) -> Result<ExitCode, String> {
 }
 
 /// Newest modification time under the document's folder, for watching.
+/// Files a document can read. Only these trigger a rebuild, so a log, an
+/// editor's backup or a build output in the same folder cannot start a loop.
+fn input(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "md" | "markdown" | "bib" | "csv" | "tsv" | "json" | "yaml" | "yml" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")
+}
+
+/// The newest modification time among the document's possible inputs.
 pub fn stamp(root: &Path) -> SystemTime {
     fn walk(p: &Path, depth: usize, best: &mut SystemTime, budget: &mut usize) {
         let Ok(rd) = std::fs::read_dir(p) else { return };
@@ -316,6 +324,8 @@ pub fn stamp(root: &Path) -> SystemTime {
                 if depth < 3 {
                     walk(&e.path(), depth + 1, best, budget);
                 }
+            } else if !input(&n) {
+                continue;
             } else if let Ok(t) = m.modified() {
                 if t > *best {
                     *best = t;

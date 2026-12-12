@@ -116,7 +116,7 @@ pub fn render(lib: &Library, style: &str, language: &str, groups: &[Vec<Cited>])
                 .map(|i| BibItem {
                     key: i.key.clone(),
                     first_field: i.first_field.as_ref().map(|f| inlines(&ElemChildren(vec![f.clone()]))).unwrap_or_default(),
-                    content: inlines(&i.content),
+                    content: tidy(inlines(&i.content), language),
                 })
                 .collect(),
             b.second_field_align.is_some(),
@@ -170,6 +170,24 @@ fn inlines(c: &ElemChildren) -> Vec<Inline> {
     merged
 }
 
+/// hayagriva 0.10 leaves a space before the colon that joins a volume to
+/// its pages ("53 : 370"). English typesetting has no space there; French
+/// does, so French is left alone.
+fn tidy(mut v: Vec<Inline>, language: &str) -> Vec<Inline> {
+    if language.starts_with("fr") {
+        return v;
+    }
+    for i in &mut v {
+        if let Inline::Text(t) = i {
+            while t.contains("  ") {
+                *t = t.replace("  ", " ");
+            }
+            *t = t.replace(" : ", ": ");
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +225,15 @@ mod tests {
         assert!(plain(&o.citations[0]).contains("Gelman"), "{:?}", o.citations[0]);
         assert!(!plain(&o.citations[1]).contains("MacKay"), "{:?}", o.citations[1]);
         assert!(render(&lib, "numeric", "en", &g).unwrap().numeric);
+    }
+
+    #[test]
+    fn volume_and_pages_join_without_a_space() {
+        let lib = load("@article{b, author = {Bayes, Thomas}, title = {An Essay}, journal = {Phil. Trans.}, volume = {53}, pages = {370--418}, year = {1763}}").unwrap();
+        let g = vec![vec![Cited { key: "b".into(), locator: None, suppress_author: false }]];
+        let o = render(&lib, "chicago-author-date", "en", &g).unwrap();
+        let t = plain(&o.bibliography[0].content);
+        assert!(t.contains("53: 370"), "{t:?}");
     }
 
     #[test]
