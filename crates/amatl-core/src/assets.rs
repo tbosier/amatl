@@ -206,6 +206,18 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
     }
     let name = n.tag_name().name();
     let svg_ns = n.tag_name().namespace().is_none_or(|ns| ns == "http://www.w3.org/2000/svg");
+    // A link is dropped but what it wraps is kept: the drawing stays and
+    // the link goes.
+    if svg_ns && name == "a" && depth > 0 {
+        for c in n.children() {
+            if c.is_element() {
+                write_el(c, out, count, depth + 1)?;
+            } else if c.is_text() {
+                out.push_str(&esc::text(c.text().unwrap_or("")));
+            }
+        }
+        return Ok(());
+    }
     if !svg_ns || !ELEMENTS.contains(&name) {
         return Ok(());
     }
@@ -277,6 +289,8 @@ mod tests {
             assert!(!s.contains(bad), "{bad} survived: {s}");
         }
         assert!(s.contains("href=\"#ok\"") && s.contains("url(#g)"), "{s}");
+        // The rectangle inside the link survives without the link.
+        assert!(s.contains("<rect width=\"5\" height=\"5\">"), "{s}");
     }
 
     #[test]
