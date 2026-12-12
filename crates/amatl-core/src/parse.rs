@@ -1435,13 +1435,48 @@ impl MdBuilder<'_, '_, '_> {
         merge_text(out)
     }
 
+    /// Warn about `@fig:x` written without brackets: Pandoc readers expect
+    /// it to work, but here only `[@fig:x]` is a reference, and the bare
+    /// form would print as typed.
+    fn bare_refs(&mut self, range: &std::ops::Range<usize>) {
+        let raw = &self.src[range.clone()];
+        let mut from = 0;
+        while let Some(k) = raw[from..].find('@') {
+            let at = from + k;
+            from = at + 1;
+            let head = &self.src[..range.start + at];
+            let before = head.chars().next_back();
+            if before.is_some_and(|c| !(c.is_whitespace() || c == '(')) {
+                continue;
+            }
+            // Inside `[...]` on this line it is already a reference group.
+            let line = &head[head.rfind('\n').map_or(0, |n| n + 1)..];
+            if line.rfind('[').is_some_and(|o| line.rfind(']').is_none_or(|c| c < o)) {
+                continue;
+            }
+            let rest = &raw[at + 1..];
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))).unwrap_or(rest.len());
+            let key = rest[..end].trim_end_matches('.');
+            let Some((pre, label)) = key.split_once(':') else { continue };
+            if label.is_empty() || !crate::resolve::PREFIXES.contains(&pre) {
+                continue;
+            }
+            let r = range.start + at..range.start + at + 1 + key.len();
+            let d = Diagnostic::warning("N123", format!("`@{key}` is printed as typed")).at(self.span(&r)).help(format!("put it in brackets to make a reference: [@{key}]"));
+            self.p.diags.push(d);
+        }
+    }
+
     /// Consume one inline event (and its children).
     fn inline_one(&mut self) -> Vec<Inline> {
         let (ev, range) = &self.events[self.i];
         let span = self.span(range);
         self.i += 1;
         match ev {
-            Event::Text(t) => vec![Inline::Text(t.to_string())],
+            Event::Text(t) => {
+                self.bare_refs(range);
+                vec![Inline::Text(t.to_string())]
+            }
             Event::Code(t) => vec![Inline::Code(t.to_string())],
             Event::SoftBreak => vec![Inline::SoftBreak],
             Event::HardBreak => vec![Inline::HardBreak],
@@ -1659,6 +1694,14 @@ mod tests {
         let (d, diags) = doc("<script>alert(1)</script>\n\nHi <b>x</b>\n");
         assert!(diags.iter().all(|d| d.code == "N163"));
         assert!(matches!(&d.blocks[0].kind, BlockKind::Para(v) if matches!(&v[0], Inline::Text(t) if t.contains("<script>"))));
+    }
+
+    #[test]
+    fn bare_references_are_flagged() {
+        let (_, diags) = doc("See @fig:z, mail a@fig:b.com, ask @someone, cite [@fig:a] and [-@eq:b; @sec:c].\n");
+        let bare: Vec<_> = diags.iter().filter(|d| d.code == "N123").collect();
+        assert_eq!(bare.len(), 1, "{diags:?}");
+        assert!(bare[0].message.contains("@fig:z"));
     }
 
     #[test]
