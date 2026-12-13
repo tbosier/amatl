@@ -38,7 +38,11 @@ numbered, the chart is drawn in the document's own type and colors, and
 in PowerPoint the title, text, equation and chart are all objects you
 can edit.
 
-<!-- gallery -->
+![Pages from the example paper, report, lecture notes and explainer](docs/img/pages.png)
+
+![Six slides from the example talk](docs/img/talk.png)
+
+Pages and slides from the [examples](#examples), as Amatl prints them.
 
 ## What it does
 
@@ -87,11 +91,18 @@ The [tutorial](docs/tutorial.md) takes about fifteen minutes.
 
 Each folder in [`examples/`](examples) has the source, its data, and the
 script that made the data. All the data are simulated, and the scripts
-print every number the documents quote.
+print every number the documents quote. The scripts use only the Python
+standard library, except the paper's, which needs NumPy and SciPy.
 
-| Example | Shows |
-|---|---|
-| [talk](examples/talk) | a 14-slide deck on an A/B test, with an animated chart |
+| Example | Kind and theme | Shows |
+|---|---|---|
+| [paper](examples/paper) | paper, journal | a 3-page two-column paper on Monte Carlo sample sizes: theorems with proofs, numbered equations, charts and tables from CSV, citations |
+| [report](examples/report) | report, executive | a 10-page report on how much safety stock to hold: cover, contents, callouts, dot charts with intervals, a diagram, an appendix |
+| [explainer](examples/explainer) | paper, lecture | a short web article on gradient descent with five animations that readers step through |
+| [notes](examples/notes) | notes, monograph | 21 pages of lecture notes on probability for decisions, with 40 numbered theorems, examples and exercises |
+| [talk](examples/talk) | deck, lecture | a 14-slide deck on an A/B test, with an animated chart, in PDF, web and PowerPoint |
+
+Build one with `amatl build examples/paper/paper.md`.
 
 ## Documentation
 

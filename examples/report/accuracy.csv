@@ -1,0 +1,3 @@
+Method,Calibration RMSE,Test RMSE,Test MAE,Test mean error
+Naive,351,376,308,+16
+Seasonal,242,254,199,+1
