@@ -391,7 +391,11 @@ fn tick_label(v: f64, step: f64, compact: bool) -> String {
         };
         return format!("{}{u}", fmt(v / d));
     }
-    let dec = (-(step.log10().floor())).clamp(0.0, 8.0) as usize;
+    // As many decimals as the step needs: a step of 0.25 prints 0.25, not 0.2.
+    let dec = (0..=8).find(|k| {
+        let s = step * 10f64.powi(*k);
+        (s - s.round()).abs() < 1e-6 * s.max(1.0)
+    }).unwrap_or(8) as usize;
     trim(&format!("{:.*}", dec, v.abs()), v < 0.0, false)
 }
 
@@ -610,6 +614,20 @@ impl Chart {
             }
         };
         let baseline = bottom + size * 1.4;
+        // A tick label centered on a tick at the edge would hang off the
+        // chart; there it is set flush with the edge instead.
+        let sw = s.w;
+        let tick = |s: &mut Scene, x: f64, l: &str| {
+            let half = width(l, Font::Sans, size) / 2.0;
+            let (x, a) = if x + half > sw {
+                (sw, Anchor::End)
+            } else if x - half < 0.0 {
+                (0.0, Anchor::Start)
+            } else {
+                (x, Anchor::Middle)
+            };
+            s.text(x, baseline, l, size, Font::Sans, a, Paint::Muted);
+        };
         match self.kind {
             XKind::Category => {
                 let slot = (pr - pl) / n_cat;
@@ -639,14 +657,14 @@ impl Chart {
                 let compact = !year && t.iter().any(|t| t.abs() >= 10_000.0);
                 for v in t.iter().filter(|v| **v >= xlo - st * 1e-6 && **v <= xhi + st * 1e-6) {
                     let l = if year { format!("{v}") } else { tick_label(*v, st, compact) };
-                    s.text(sx(*v), baseline, &l, size, Font::Sans, Anchor::Middle, Paint::Muted);
+                    tick(s, sx(*v), &l);
                     s.line(sx(*v), bottom, sx(*v), bottom + size * 0.3, Paint::Muted, 0.75);
                 }
             }
             XKind::Date => {
                 let want = (((pr - pl) / (size * 7.5)) as usize).clamp(2, 8);
                 for (v, l) in date_ticks(xlo, xhi, want) {
-                    s.text(sx(v), baseline, &l, size, Font::Sans, Anchor::Middle, Paint::Muted);
+                    tick(s, sx(v), &l);
                     s.line(sx(v), bottom, sx(v), bottom + size * 0.3, Paint::Muted, 0.75);
                 }
             }
@@ -1061,6 +1079,38 @@ mod tests {
 
     fn grid(t: &str) -> Grid {
         Grid::from_csv(t.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn no_text_hangs_off_the_chart() {
+        let mut spec = ChartSpec::new(ChartType::Line);
+        spec.x = "n".into();
+        spec.y = vec!["p".into()];
+        let c = build(spec, grid("n,p\n40,0.1\n2000,0.9\n")).unwrap();
+        for w in [240.0, 320.0, 480.0] {
+            let sc = c.draw(w, None, 9.0);
+            for it in &sc.items {
+                if let Shape::Text { x, text, size, font, anchor, .. } = &it.shape {
+                    let tw = crate::fonts::width(text, *font, *size);
+                    let (a, b) = match anchor {
+                        Anchor::Start => (*x, x + tw),
+                        Anchor::Middle => (x - tw / 2.0, x + tw / 2.0),
+                        Anchor::End => (x - tw, *x),
+                    };
+                    assert!(a >= -0.5 && b <= w + 0.5, "{text:?} spans {a:.1}..{b:.1} in width {w}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tick_labels_carry_the_step_decimals() {
+        assert_eq!(tick_label(0.25, 0.25, false), "0.25");
+        assert_eq!(tick_label(0.75, 0.25, false), "0.75");
+        assert_eq!(tick_label(0.5, 0.25, false), "0.50");
+        assert_eq!(tick_label(7.5, 2.5, false), "7.5");
+        assert_eq!(tick_label(2000.0, 500.0, false), "2,000");
+        assert_eq!(tick_label(0.2, 0.2, false), "0.2");
     }
 
     #[test]

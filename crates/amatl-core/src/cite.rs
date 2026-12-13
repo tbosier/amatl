@@ -108,7 +108,27 @@ pub fn render(lib: &Library, style: &str, language: &str, groups: &[Vec<Cited>])
         driver.citation(CitationRequest::new(items, &ind, locale.clone(), &locales, None));
     }
     let r = driver.finish(BibliographyRequest::new(&ind, locale, &locales));
-    let citations = r.citations.iter().map(|c| inlines(&c.citation)).collect();
+    let citations = r
+        .citations
+        .iter()
+        .zip(groups)
+        .map(|(c, g)| {
+            let mut v = inlines(&c.citation);
+            // A year-only citation drops its locator in hayagriva; put it
+            // back so `[-@key, p. 4]` reads "2013, 4".
+            if let [Cited { suppress_author: true, locator: Some((kind, at)), .. }] = g.as_slice() {
+                let at = match kind.as_str() {
+                    "page" => at.clone(),
+                    "chapter" => format!("chap. {at}"),
+                    "section" => format!("sec. {at}"),
+                    "figure" => format!("fig. {at}"),
+                    k => format!("{k} {at}"),
+                };
+                v.push(Inline::Text(format!(", {at}")));
+            }
+            v
+        })
+        .collect();
     let (bibliography, numeric) = match r.bibliography {
         Some(b) => (
             b.items
@@ -234,6 +254,18 @@ mod tests {
         let o = render(&lib, "chicago-author-date", "en", &g).unwrap();
         let t = plain(&o.bibliography[0].content);
         assert!(t.contains("53: 370"), "{t:?}");
+    }
+
+    #[test]
+    fn year_only_citations_keep_their_locator() {
+        let lib = load(BIB).unwrap();
+        let g = vec![
+            vec![Cited { key: "gelman2013".into(), locator: Some(("page".into(), "4".into())), suppress_author: true }],
+            vec![Cited { key: "gelman2013".into(), locator: Some(("chapter".into(), "7".into())), suppress_author: true }],
+        ];
+        let o = render(&lib, "author-date", "en", &g).unwrap();
+        assert_eq!(plain(&o.citations[0]), "2013, 4");
+        assert_eq!(plain(&o.citations[1]), "2013, chap. 7");
     }
 
     #[test]

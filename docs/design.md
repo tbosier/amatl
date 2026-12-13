@@ -25,7 +25,8 @@ meaning.
 | Code | Chivo Mono | From the same foundry as Archivo, so the two share proportions. |
 
 All fonts ship inside the binary under open licenses (the SIL Open Font
-License for Archivo and Chivo Mono, the Bitstream license for XCharter).
+License for Archivo, Chivo Mono and XCharter Math, the Bitstream license
+for XCharter).
 `amatl fonts DIR` copies them out with their licenses.
 
 Numbers in tables use tabular lining figures, so columns line up. Body

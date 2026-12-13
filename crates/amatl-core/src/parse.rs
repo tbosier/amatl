@@ -148,6 +148,7 @@ pub struct Parser<'a> {
     uid: usize,
     deck: bool,
     asset_bytes: usize,
+    bare_at: Vec<(String, Span)>,
 }
 
 /// Parse a whole document.
@@ -163,6 +164,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             bibliography: vec![],
             labels: BTreeMap::new(),
             numeric_citations: false,
+            bare_at: vec![],
         };
     }
     let (meta, body_at) = match meta::split(text) {
@@ -178,7 +180,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             (m, 0)
         }
     };
-    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0 };
+    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![] };
     let raws = p.scan(body_at, text.len(), 0);
     let mut doc = Document {
         meta: p.meta.clone(),
@@ -189,12 +191,14 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
         bibliography: vec![],
         labels: BTreeMap::new(),
         numeric_citations: false,
+        bare_at: vec![],
     };
     if p.deck {
         doc.slides = p.slides(raws);
     } else {
         doc.blocks = p.blocks(&raws, 0);
     }
+    doc.bare_at = std::mem::take(&mut p.bare_at);
     // A document without a title takes its first heading's text.
     if doc.meta.title.is_empty() {
         let first = doc.blocks.iter().find_map(|b| match &b.kind {
@@ -1457,11 +1461,17 @@ impl MdBuilder<'_, '_, '_> {
             let rest = &raw[at + 1..];
             let end = rest.find(|c: char| !(c.is_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))).unwrap_or(rest.len());
             let key = rest[..end].trim_end_matches('.');
-            let Some((pre, label)) = key.split_once(':') else { continue };
-            if label.is_empty() || !crate::resolve::PREFIXES.contains(&pre) {
+            let r = range.start + at..range.start + at + 1 + key.len();
+            let Some((_, label)) = key.split_once(':').filter(|(pre, _)| crate::resolve::PREFIXES.contains(pre)) else {
+                if !key.is_empty() {
+                    let span = self.span(&r);
+                    self.p.bare_at.push((key.to_string(), span));
+                }
+                continue;
+            };
+            if label.is_empty() {
                 continue;
             }
-            let r = range.start + at..range.start + at + 1 + key.len();
             let d = Diagnostic::warning("N123", format!("`@{key}` is printed as typed")).at(self.span(&r)).help(format!("put it in brackets to make a reference: [@{key}]"));
             self.p.diags.push(d);
         }

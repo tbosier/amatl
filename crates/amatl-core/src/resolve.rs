@@ -293,6 +293,15 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     let labels = doc.labels.clone();
     let label_names: Vec<String> = labels.keys().cloned().collect();
     let keys: Vec<String> = lib.as_ref().map(|l| l.iter().map(|e| e.key().to_string()).collect()).unwrap_or_default();
+    for (k, span) in &doc.bare_at {
+        if keys.contains(k) {
+            diags.push(
+                Diagnostic::warning("N124", format!("`@{k}` is printed as typed"))
+                    .at(span.clone())
+                    .help(format!("put it in brackets to cite it: [@{k}], or [-@{k}] for the year alone")),
+            );
+        }
+    }
     // Pass 1: check, resolve references, gather citation groups.
     let mut groups: Vec<Vec<Cited>> = vec![];
     let mut bad_cite = false;
@@ -451,7 +460,8 @@ fn dedupe(run: &mut [Inline], labels: &BTreeMap<String, Label>) {
         let (before, after) = run.split_at_mut(k);
         let Inline::Text(prev) = &before[k - 1] else { continue };
         let Some(last) = prev.strip_suffix(' ').or_else(|| prev.strip_suffix('\u{a0}')).and_then(|p| p.split_whitespace().last()) else { continue };
-        let last = last.to_lowercase();
+        // "(Section [@sec:x])": the word may follow an opening bracket.
+        let last = last.trim_start_matches(['(', '[', '\u{201c}', '"']).to_lowercase();
         let fix = |r: &mut Inline| {
             if let Inline::Ref { target, text } = r {
                 if let Some(l) = labels.get(target) {
@@ -511,10 +521,10 @@ mod tests {
 
     #[test]
     fn written_words_are_not_repeated() {
-        let t = "$$\nx\n$$ {#eq:x}\n\n# A {#sec:a}\n\nEquation [@eq:x] and section [@sec:a], but [@eq:x] alone.\n";
+        let t = "$$\nx\n$$ {#eq:x}\n\n# A {#sec:a}\n\nEquation [@eq:x] and section [@sec:a], but [@eq:x] alone (Section [@sec:a]).\n";
         let (doc, diags) = compile(t, &NoFiles);
         assert!(diags.is_empty(), "{diags:?}");
-        assert!(texts(&doc).contains("Equation (1) and section 1, but Equation (1) alone."), "{}", texts(&doc));
+        assert!(texts(&doc).contains("Equation (1) and section 1, but Equation (1) alone (Section 1)."), "{}", texts(&doc));
     }
 
     #[test]
@@ -546,6 +556,15 @@ mod tests {
         assert_eq!(doc.bibliography.len(), 1);
         assert!(texts(&doc).contains("MacKay 2003, 4"), "{}", texts(&doc));
         assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Bibliography)));
+    }
+
+    #[test]
+    fn bare_citation_keys_are_flagged() {
+        let files = Mem(vec![("refs.bib", "@book{mackay2003, author={MacKay, David}, title={Information Theory}, year={2003}, publisher={CUP}}")]);
+        let (_, diags) = compile("---\nbibliography: refs.bib\n---\nRead @mackay2003 and ask @someone, or cite [@mackay2003].\n", &files);
+        let bare: Vec<_> = diags.iter().filter(|d| d.code == "N124").collect();
+        assert_eq!(bare.len(), 1, "{diags:?}");
+        assert!(bare[0].message.contains("@mackay2003"));
     }
 
     #[test]

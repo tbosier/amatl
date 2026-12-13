@@ -66,6 +66,8 @@ fn node(n: &Node, s: &mut String) {
                 let c = t.chars().next().unwrap_or(' ');
                 if t == "|" || t == "‖" {
                     mo(t, " stretchy=\"false\" lspace=\"0\" rspace=\"0\"", s);
+                } else if matches!(c, '−' | '+' | '±' | '∓') {
+                    mo(t, " form=\"prefix\" lspace=\"0\" rspace=\"0\"", s);
                 } else if c == '′' {
                     mo(t, " lspace=\"0\" rspace=\"0\"", s);
                 } else if c.is_alphabetic() {
@@ -82,7 +84,8 @@ fn node(n: &Node, s: &mut String) {
             }
             Class::Punct => mo(t, " separator=\"true\" form=\"postfix\" lspace=\"0\" rspace=\"0.1667em\"", s),
             Class::Rel => mo(t, " stretchy=\"false\" lspace=\"0.2778em\" rspace=\"0.2778em\"", s),
-            Class::Bin => mo(t, "", s),
+            // Signs were made ordinary by the parser; what is left is infix.
+            Class::Bin => mo(t, " form=\"infix\"", s),
             Class::Op => mo(t, "", s),
         },
         Node::Num(t) => *s += &format!("<mn>{}</mn>", text(t)),

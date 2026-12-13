@@ -549,7 +549,7 @@ impl T<'_> {
                 let eq = format!("$ {} $", tmath::write(math));
                 match number {
                     Some(n) => {
-                        let _ = writeln!(o, "#block(width: 100%, above: 0.9em, below: 0.9em, breakable: false)[#place(right + horizon)[\\({}\\)]\n#align(center)[{eq}]]", esc_text(n));
+                        let _ = writeln!(o, "#block(width: 100%, above: 0.9em, below: 0.9em, breakable: false)[#place(right + horizon)[#text(style: \"normal\", weight: \"regular\")[\\({}\\)]]\n#align(center)[{eq}]]", esc_text(n));
                     }
                     None => {
                         let _ = writeln!(o, "{eq}\n");
@@ -577,7 +577,8 @@ impl T<'_> {
                 self.anchor(b, o);
                 o.push_str("#block(width: 100%, above: 1.4em, below: 1.4em, breakable: true)[");
                 if !caption.is_empty() || number.is_some() {
-                    o.push_str(&self.caption("Table", number, caption).replace("above: 0.7em, below: 0pt", "above: 0pt, below: 0.6em"));
+                    // A caption above its table must not be left at the foot of a page.
+                    o.push_str(&self.caption("Table", number, caption).replace("above: 0.7em, below: 0pt", "above: 0pt, below: 0.6em, sticky: true"));
                 }
                 o.push_str(&self.table(table));
                 o.push_str("]\n");

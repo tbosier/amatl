@@ -119,4 +119,12 @@ mod tests {
         assert!(h.contains("class=\"step\""));
         assert!(h.contains("slide-notes-src"));
     }
+
+    #[test]
+    fn pdf_sets_every_delimiter_pair() {
+        let d = doc("Ceil $\\left\\lceil \\frac{a}{b} \\right\\rceil$, floor $\\lfloor x \\rfloor$, angle $\\left\\langle x \\right\\rangle$, norm $\\|x\\|$, $R = 100{,}000$ and $(-6)$.\n");
+        let (pdf, diags) = crate::pdf::pdf(&d).expect("the PDF compiles");
+        assert!(pdf.starts_with(b"%PDF"));
+        assert!(diags.is_empty(), "{diags:?}");
+    }
 }

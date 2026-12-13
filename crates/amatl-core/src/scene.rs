@@ -145,6 +145,102 @@ impl Scene {
     pub fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, paint: Paint, w: f64) -> &mut Item {
         self.push(Shape::Path(vec![Seg::M(x1, y1), Seg::L(x2, y2)])).stroke(paint, w)
     }
+    /// Grow the canvas so everything drawn fits inside it with `pad` to
+    /// spare, moving the drawing right or down when something reaches past
+    /// the top or left edge. Curves count by their control points, which
+    /// bound them.
+    pub fn fit(&mut self, pad: f64) {
+        let (mut x0, mut y0, mut x1, mut y1) = (0.0f64, 0.0f64, self.w, self.h);
+        let mut see = |x: f64, y: f64| {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        };
+        for it in &self.items {
+            let sw = it.stroke_w / 2.0;
+            match &it.shape {
+                Shape::Rect { x, y, w, h, .. } => {
+                    see(x - sw, y - sw);
+                    see(x + w + sw, y + h + sw);
+                }
+                Shape::Circle { cx, cy, r } => {
+                    see(cx - r - sw, cy - r - sw);
+                    see(cx + r + sw, cy + r + sw);
+                }
+                Shape::Path(segs) => {
+                    for g in segs {
+                        match *g {
+                            Seg::M(x, y) | Seg::L(x, y) => {
+                                see(x - sw, y - sw);
+                                see(x + sw, y + sw);
+                            }
+                            Seg::C(a, b, c, d, x, y) => {
+                                for (px, py) in [(a, b), (c, d), (x, y)] {
+                                    see(px - sw, py - sw);
+                                    see(px + sw, py + sw);
+                                }
+                            }
+                            Seg::Z => {}
+                        }
+                    }
+                }
+                Shape::Text { x, y, text, size, font, anchor } => {
+                    let tw = crate::fonts::width(text, *font, *size);
+                    let left = match anchor {
+                        Anchor::Start => *x,
+                        Anchor::Middle => x - tw / 2.0,
+                        Anchor::End => x - tw,
+                    };
+                    see(left, y - size);
+                    see(left + tw, y + size * 0.3);
+                }
+            }
+        }
+        let (dx, dy) = (if x0 < 0.0 { pad - x0 } else { 0.0 }, if y0 < 0.0 { pad - y0 } else { 0.0 });
+        if dx > 0.0 || dy > 0.0 {
+            for it in &mut self.items {
+                match &mut it.shape {
+                    Shape::Rect { x, y, .. } | Shape::Text { x, y, .. } => {
+                        *x += dx;
+                        *y += dy;
+                    }
+                    Shape::Circle { cx, cy, .. } => {
+                        *cx += dx;
+                        *cy += dy;
+                    }
+                    Shape::Path(segs) => {
+                        for g in segs {
+                            match g {
+                                Seg::M(x, y) | Seg::L(x, y) => {
+                                    *x += dx;
+                                    *y += dy;
+                                }
+                                Seg::C(a, b, c, d, x, y) => {
+                                    *a += dx;
+                                    *b += dy;
+                                    *c += dx;
+                                    *d += dy;
+                                    *x += dx;
+                                    *y += dy;
+                                }
+                                Seg::Z => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if x1 > self.w {
+            self.w = x1 + pad;
+        }
+        if y1 > self.h {
+            self.h = y1 + pad;
+        }
+        self.w += dx;
+        self.h += dy;
+    }
+
     pub fn text(&mut self, x: f64, y: f64, t: &str, size: f64, font: Font, anchor: Anchor, paint: Paint) -> &mut Item {
         self.push(Shape::Text { x, y, text: t.into(), size, font, anchor }).fill(paint)
     }
@@ -214,27 +310,43 @@ impl Scene {
                     s += &format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\"{a}>{tip}</circle>", n(*cx), n(*cy), n(*r))
                 }
                 Shape::Path(segs) => s += &format!("<path d=\"{}\"{a}>{tip}</path>", d(segs)),
+                Shape::Text { x, y, text, size, font, anchor } if !css && text.chars().any(|c| !crate::fonts::has_glyph(c, *font)) => {
+                    // Drawn without a browser, a text takes one font for the
+                    // whole run, so a label with a character its face lacks
+                    // (Greek in Archivo) is set as pieces placed end to end.
+                    let pieces = pieces(text, *font);
+                    let total: f64 = pieces.iter().map(|(t, f)| crate::fonts::width(t, *f, *size)).sum();
+                    let mut px = match anchor {
+                        Anchor::Start => *x,
+                        Anchor::Middle => *x - total / 2.0,
+                        Anchor::End => *x - total,
+                    };
+                    for (t, f) in pieces {
+                        let (family, weight, style) = face(f);
+                        s += &format!(
+                            "<text x=\"{}\" y=\"{}\" font-family=\"{family}\" font-size=\"{}\" font-weight=\"{weight}\" font-style=\"{style}\" text-anchor=\"start\"{a}>{}</text>",
+                            n(px),
+                            n(*y),
+                            n(*size),
+                            esc::text(&t)
+                        );
+                        px += crate::fonts::width(&t, f, *size);
+                    }
+                }
                 Shape::Text { x, y, text, size, font, anchor } => {
                     let anchor = match anchor {
                         Anchor::Start => "start",
                         Anchor::Middle => "middle",
                         Anchor::End => "end",
                     };
-                    let (family, weight, style) = match font {
-                        Font::SansSemi => ("Archivo", 600, "normal"),
-                        Font::SansBold => ("Archivo", 700, "normal"),
-                        Font::SansItalic => ("Archivo", 400, "italic"),
-                        Font::Mono => ("Chivo Mono", 400, "normal"),
-                        Font::Serif => ("XCharter", 400, "normal"),
-                        _ => ("Archivo", 400, "normal"),
-                    };
+                    let (family, weight, style) = face(*font);
                     let fam = if css {
                         let generic = match font {
                             Font::Mono => "monospace",
                             Font::Serif | Font::SerifItalic | Font::SerifBold | Font::SerifBoldItalic => "serif",
                             _ => "sans-serif",
                         };
-                        format!("'{family}',{generic}")
+                        format!("'{family}','XCharter',{generic}")
                     } else {
                         family.to_string()
                     };
@@ -308,4 +420,42 @@ pub fn d(segs: &[Seg]) -> String {
         }
     }
     s
+}
+
+/// The SVG family, weight and style for a font.
+fn face(font: Font) -> (&'static str, u16, &'static str) {
+    match font {
+        Font::SansSemi => ("Archivo", 600, "normal"),
+        Font::SansBold => ("Archivo", 700, "normal"),
+        Font::SansItalic => ("Archivo", 400, "italic"),
+        Font::Mono => ("Chivo Mono", 400, "normal"),
+        Font::Serif => ("XCharter", 400, "normal"),
+        _ => ("Archivo", 400, "normal"),
+    }
+}
+
+/// Split text into runs that one face can draw: characters the face lacks
+/// go to the serif, which has Greek.
+fn pieces(text: &str, font: Font) -> Vec<(String, Font)> {
+    let mut out: Vec<(String, Font)> = vec![];
+    for c in text.chars() {
+        let f = if crate::fonts::has_glyph(c, font) { font } else { Font::Serif };
+        match out.last_mut() {
+            Some((t, g)) if *g == f => t.push(c),
+            _ => out.push((c.to_string(), f)),
+        }
+    }
+    out
+}
+
+
+
+#[cfg(test)]
+mod font_runs {
+    #[test]
+    fn missing_glyphs_get_their_own_span() {
+        use crate::fonts::Font;
+        let p = super::pieces("Failure probability δ", Font::Sans);
+        assert_eq!(p, vec![("Failure probability ".to_string(), Font::Sans), ("δ".to_string(), Font::Serif)]);
+    }
 }

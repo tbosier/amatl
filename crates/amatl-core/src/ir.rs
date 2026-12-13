@@ -22,6 +22,9 @@ pub struct Document {
     pub labels: BTreeMap<String, Label>,
     /// True when numeric citations should align the first field.
     pub numeric_citations: bool,
+    /// `@word` written in prose without brackets, with where it sits. The
+    /// resolver warns when the word is a citation key.
+    pub bare_at: Vec<(String, crate::diag::Span)>,
 }
 
 #[derive(Debug, Clone)]

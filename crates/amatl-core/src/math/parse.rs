@@ -18,7 +18,8 @@ pub fn parse(tex: &str) -> Result<Math, MathError> {
         return Err(MathError { message: "formula is longer than 16 KB".into(), span: 0..1, help: None });
     }
     let mut p = Parser { s: tex, pos: 0, depth: 0, variant: Variant::Normal };
-    let node = p.top()?;
+    let mut node = p.top()?;
+    unary(&mut node, &mut None);
     p.ws();
     if p.pos < tex.len() {
         let c = p.peek().unwrap();
@@ -269,6 +270,18 @@ impl<'a> Parser<'a> {
             return Err(self.err(at..at + 1, "this `{` is never closed"));
         }
         self.bump();
+        // As in TeX, a lone symbol in braces is ordinary: `100{,}000` has no
+        // space after the comma.
+        let mut n = n;
+        let lone = match &mut n {
+            Node::Row(v) if v.len() == 1 => v.first_mut(),
+            other => Some(other),
+        };
+        if let Some(Node::Sym { class, .. }) = lone {
+            if matches!(class, Class::Punct | Class::Bin | Class::Rel) {
+                *class = Class::Ord;
+            }
+        }
         Ok(n)
     }
 
@@ -774,6 +787,84 @@ fn is_empty(n: &Node) -> bool {
     matches!(n, Node::Row(v) if v.is_empty())
 }
 
+
+/// TeX's rule for signs: a binary operator with nothing to its left, or
+/// after an opener, relation, punctuation, large operator or another binary
+/// operator, is a sign and spaces as an ordinary symbol. A key's body
+/// continues the row it sits in; groups, fractions and scripts start fresh.
+fn unary(n: &mut Node, prev: &mut Option<Class>) {
+    match n {
+        Node::Row(v) => v.iter_mut().for_each(|c| atom(c, prev)),
+        _ => atom(n, prev),
+    }
+}
+
+fn atom(n: &mut Node, prev: &mut Option<Class>) {
+    match n {
+        Node::Sym { class, .. } => {
+            if *class == Class::Bin && matches!(prev, None | Some(Class::Bin | Class::Rel | Class::Open | Class::Punct | Class::Op)) {
+                *class = Class::Ord;
+            }
+            *prev = Some(*class);
+        }
+        Node::Big { class, .. } => *prev = Some(*class),
+        Node::Space(_) => {}
+        Node::Func { .. } => *prev = Some(Class::Op),
+        Node::Key { body, .. } | Node::Display(_, body) => unary(body, prev),
+        Node::Row(_) => {
+            unary(n, &mut None);
+            *prev = Some(Class::Ord);
+        }
+        Node::Fence { body, .. } => {
+            unary(body, &mut None);
+            *prev = Some(Class::Close);
+        }
+        Node::Matrix { rows, .. } => {
+            rows.iter_mut().flatten().for_each(|c| unary(c, &mut None));
+            *prev = Some(Class::Ord);
+        }
+        Node::Script { base, sub, sup, .. } => {
+            let op = matches!(**base, Node::Func { .. } | Node::Sym { class: Class::Op, .. });
+            unary(base, &mut None);
+            for b in [sub, sup].into_iter().flatten() {
+                unary(b, &mut None);
+            }
+            *prev = Some(if op { Class::Op } else { Class::Ord });
+        }
+        Node::Frac { num, den, .. } => {
+            unary(num, &mut None);
+            unary(den, &mut None);
+            *prev = Some(Class::Ord);
+        }
+        Node::Root { index, body } => {
+            if let Some(i) = index {
+                unary(i, &mut None);
+            }
+            unary(body, &mut None);
+            *prev = Some(Class::Ord);
+        }
+        Node::Accent { body, .. } | Node::Line { body, .. } | Node::Boxed(body) => {
+            unary(body, &mut None);
+            *prev = Some(Class::Ord);
+        }
+        Node::Brace { body, label, .. } => {
+            unary(body, &mut None);
+            if let Some(l) = label {
+                unary(l, &mut None);
+            }
+            *prev = Some(Class::Ord);
+        }
+        Node::Stack { base, over, under } => {
+            unary(base, &mut None);
+            for b in [over, under].into_iter().flatten() {
+                unary(b, &mut None);
+            }
+            *prev = Some(Class::Ord);
+        }
+        Node::Num(_) | Node::Text(_) => *prev = Some(Class::Ord),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,6 +873,36 @@ mod tests {
     fn reads_bayes() {
         let m = parse(r"p(\theta \mid y) = \frac{p(y \mid \theta)p(\theta)}{p(y)}").unwrap();
         assert_eq!(m.plain(), "p(θ ∣ y) = (p(y ∣ θ)p(θ))/(p(y))");
+    }
+
+    #[test]
+    fn signs_are_unary_and_operators_inside_keys_are_not() {
+        let classes = |tex: &str| {
+            let mut v = vec![];
+            fn walk(n: &Node, v: &mut Vec<Class>) {
+                if let Node::Sym { text, class, .. } = n {
+                    if text == "−" {
+                        v.push(*class);
+                    }
+                }
+                n.children().into_iter().for_each(|c| walk(c, v));
+            }
+            walk(&parse(tex).unwrap().node, &mut v);
+            v
+        };
+        assert_eq!(classes("-x"), vec![Class::Ord]);
+        assert_eq!(classes("(-6)"), vec![Class::Ord]);
+        assert_eq!(classes("a = -b"), vec![Class::Ord]);
+        assert_eq!(classes("a - b"), vec![Class::Bin]);
+        assert_eq!(classes(r"w_{t+1} \key{k}{- 3}"), vec![Class::Bin]);
+        assert_eq!(classes(r"\sin -x"), vec![Class::Ord]);
+    }
+
+    #[test]
+    fn braced_comma_is_ordinary() {
+        let m = parse(r"100{,}000").unwrap();
+        assert_eq!(m.plain(), "100,000");
+        assert_eq!(parse(r"a, b").unwrap().plain(), "a, b");
     }
 
     #[test]

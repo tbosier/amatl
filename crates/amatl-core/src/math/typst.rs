@@ -30,7 +30,9 @@ pub fn string(t: &str) -> String {
 
 /// One symbol, escaped for math mode.
 fn sym(c: char) -> String {
-    if c.is_ascii_punctuation() {
+    // Typst pairs these like brackets, so a bare one opens a group that
+    // never closes. Escaped, each is a plain symbol.
+    if c.is_ascii_punctuation() || matches!(c, '⌈' | '⌉' | '⌊' | '⌋' | '⟨' | '⟩' | '⟦' | '⟧' | '‖') {
         format!("\\{c}")
     } else {
         c.to_string()
@@ -75,7 +77,8 @@ fn node(n: &Node, s: &mut String, top: bool) {
             } else {
                 let body = syms(text);
                 // Authors typing a bar next to a letter mean an ordinary symbol.
-                if text == "|" || text == "‖" {
+                let ordinary_mark = *class == Class::Ord && text.chars().all(|c| c.is_ascii_punctuation() && !"()[]{}".contains(c));
+                if text == "|" || text == "‖" || ordinary_mark {
                     s.push_str(&format!(" class(\"normal\", {body}) "));
                 } else if text == ":" && *class == Class::Punct {
                     s.push_str(&format!(" class(\"punctuation\", {body}) "));

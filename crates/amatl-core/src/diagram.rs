@@ -386,11 +386,11 @@ impl DiagramSpec {
                 c += cr + gap_cross;
             }
         }
-        let label_room = if down { 0.0 } else { 0.0 };
-        let w = boxes.iter().map(|b| b.x + b.w).fold(0.0, f64::max) + 2.0 + label_room;
+        let w = boxes.iter().map(|b| b.x + b.w).fold(0.0, f64::max) + 2.0;
         let h = boxes.iter().map(|b| b.y + b.h).fold(0.0, f64::max) + 2.0;
         let mut s = Scene { w, h, title: if self.title.is_empty() { "Diagram".into() } else { self.title.clone() }, desc: self.describe(), ..Default::default() };
         // Edges first, under the boxes.
+        let mut detours = 0usize;
         for (k, e) in self.edges.iter().enumerate() {
             let (a, b) = (&boxes[e.from], &boxes[e.to]);
             let key = format!("edge:{}>{}", self.nodes[e.from].label, self.nodes[e.to].label);
@@ -411,18 +411,71 @@ impl DiagramSpec {
                     let bend = y1.max(y2) + size * 2.2;
                     (vec![Seg::M(x1, y1), Seg::C(x1, bend, x2, bend, x2, y2)], ((x1 + x2) / 2.0, bend - size * 0.5))
                 }
-            } else if down {
-                let (x1, y1) = (a.x + a.w / 2.0, a.y + a.h);
-                let (x2, y2) = (b.x + b.w / 2.0, b.y);
-                let my = (y1 + y2) / 2.0;
-                (vec![Seg::M(x1, y1), Seg::C(x1, my, x2, my, x2, y2)], ((x1 + x2) / 2.0, my))
             } else {
-                let (x1, y1) = (a.x + a.w, a.y + a.h / 2.0);
-                let (x2, y2) = (b.x, b.y + b.h / 2.0);
-                let mx = (x1 + x2) / 2.0;
-                (vec![Seg::M(x1, y1), Seg::C(mx, y1, mx, y2, x2, y2)], (mx, (y1 + y2) / 2.0))
+                let direct = if down {
+                    let (x1, y1) = (a.x + a.w / 2.0, a.y + a.h);
+                    let (x2, y2) = (b.x + b.w / 2.0, b.y);
+                    let my = (y1 + y2) / 2.0;
+                    (vec![Seg::M(x1, y1), Seg::C(x1, my, x2, my, x2, y2)], ((x1 + x2) / 2.0, my))
+                } else {
+                    let (x1, y1) = (a.x + a.w, a.y + a.h / 2.0);
+                    let (x2, y2) = (b.x, b.y + b.h / 2.0);
+                    let mx = (x1 + x2) / 2.0;
+                    (vec![Seg::M(x1, y1), Seg::C(mx, y1, mx, y2, x2, y2)], (mx, (y1 + y2) / 2.0))
+                };
+                // An edge that skips a layer and would cross a box in
+                // between goes around the outside, on whichever side is clear.
+                let crosses = |path: &[Seg]| {
+                    let (Some(Seg::M(x0, y0)), Some(Seg::C(c1x, c1y, c2x, c2y, x3, y3))) = (path.first().copied(), path.get(1).copied()) else { return false };
+                    (1..40).any(|i| {
+                        let t = i as f64 / 40.0;
+                        let u = 1.0 - t;
+                        let px = u * u * u * x0 + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x3;
+                        let py = u * u * u * y0 + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y3;
+                        boxes.iter().enumerate().any(|(v, r)| {
+                            v != e.from && v != e.to && px > r.x - 3.0 && px < r.x + r.w + 3.0 && py > r.y - 3.0 && py < r.y + r.h + 3.0
+                        })
+                    })
+                };
+                if layer[e.to] > layer[e.from] + 1 && crosses(&direct.0) {
+                    detours += 1;
+                    let off = size * (1.6 + 1.3 * (detours - 1) as f64);
+                    let around = |before: bool| {
+                        if down {
+                            let (x1, x2, bend) = if before {
+                                (a.x, b.x, boxes.iter().map(|r| r.x).fold(f64::MAX, f64::min) - off)
+                            } else {
+                                (a.x + a.w, b.x + b.w, boxes.iter().map(|r| r.x + r.w).fold(f64::MIN, f64::max) + off)
+                            };
+                            let (y1, y2) = (a.y + a.h / 2.0, b.y + b.h / 2.0);
+                            (vec![Seg::M(x1, y1), Seg::C(bend, y1, bend, y2, x2, y2)], (bend + if before { size * 0.4 } else { -size * 0.4 }, (y1 + y2) / 2.0))
+                        } else {
+                            let (y1, y2, bend) = if before {
+                                (a.y, b.y, boxes.iter().map(|r| r.y).fold(f64::MAX, f64::min) - off)
+                            } else {
+                                (a.y + a.h, b.y + b.h, boxes.iter().map(|r| r.y + r.h).fold(f64::MIN, f64::max) + off)
+                            };
+                            let (x1, x2) = (a.x + a.w / 2.0, b.x + b.w / 2.0);
+                            (vec![Seg::M(x1, y1), Seg::C(x1, bend, x2, bend, x2, y2)], ((x1 + x2) / 2.0, bend + if before { size * 0.5 } else { -size * 0.2 }))
+                        }
+                    };
+                    let first = around(true);
+                    if crosses(&first.0) {
+                        let second = around(false);
+                        if crosses(&second.0) {
+                            first
+                        } else {
+                            second
+                        }
+                    } else {
+                        first
+                    }
+                } else {
+                    direct
+                }
             };
-            let hot = self.highlight.iter().any(|h| *h == self.nodes[e.from].label) && self.highlight.iter().any(|h| *h == self.nodes[e.to].label);
+            let named = |v: usize| self.highlight.iter().any(|h| *h == self.nodes[v].label || *h == self.nodes[v].id);
+            let hot = named(e.from) && named(e.to);
             let paint = if hot { Paint::Accent } else { Paint::Muted };
             let end = *path.last().unwrap();
             let start = path[0];
@@ -477,6 +530,8 @@ impl DiagramSpec {
                     .group(g);
             }
         }
+        // Back edges and their labels bend outside the boxes.
+        s.fit(2.0);
         // Scale down to fit only as a last resort.
         if s.w > max_w {
             let k = max_w / s.w;
@@ -532,6 +587,50 @@ mod tests {
         let d = parse("\"Observed data\" -> \"Statistical model\" -> \"Decision\"\n").unwrap();
         assert_eq!(d.nodes.len(), 3);
         assert_eq!(d.edges.len(), 2);
+    }
+
+    #[test]
+    fn skip_edges_go_around_boxes() {
+        for down in [false, true] {
+            let mut d = parse("\"A\" -> \"B\"\n\"B\" -> \"C\"\n\"C\" -> \"D\"\n\"A\" -> \"D\": \"skips\"\n\"E\" -> \"C\": \"z\"\n").unwrap();
+            d.down = down;
+            let sc = d.draw(2000.0, 12.0);
+            let rects: Vec<(f64, f64, f64, f64)> = sc
+                .items
+                .iter()
+                .filter_map(|it| match it.shape {
+                    Shape::Rect { x, y, w, h, r } if r > 0.0 => Some((x, y, w, h)),
+                    _ => None,
+                })
+                .collect();
+            for it in &sc.items {
+                let Shape::Path(segs) = &it.shape else { continue };
+                let (Some(Seg::M(x0, y0)), Some(Seg::C(c1x, c1y, c2x, c2y, x3, y3))) = (segs.first(), segs.get(1)) else { continue };
+                for i in 1..40 {
+                    let t = i as f64 / 40.0;
+                    let u = 1.0 - t;
+                    let px = u * u * u * x0 + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x3;
+                    let py = u * u * u * y0 + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y3;
+                    for (x, y, w, h) in &rects {
+                        let inside = px > x + 1.0 && px < x + w - 1.0 && py > y + 1.0 && py < y + h - 1.0;
+                        assert!(!inside, "down={down}: an edge passes through the box at ({x:.0},{y:.0})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn back_edges_stay_on_the_canvas() {
+        for dir in ["down", "right"] {
+            let mut d = parse("\"Measure\" -> \"Step\"\n\"Step\" -> \"Check\"\n\"Check\" -> \"Measure\": \"no\"\n").unwrap();
+            d.down = dir == "down";
+            let sc = d.draw(600.0, 12.0);
+            let mut s2 = sc.clone();
+            let (w, h) = (sc.w, sc.h);
+            s2.fit(0.0);
+            assert!(s2.w <= w + 1e-6 && s2.h <= h + 1e-6, "{dir}: drawing reaches past {w}x{h}");
+        }
     }
 
     #[test]
