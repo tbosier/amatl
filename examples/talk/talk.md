@@ -82,7 +82,7 @@ Click through the days. Early on the curves sit on top of each other.
 ::: chart {type=line data=rates.csv x=day y=A,B x-label="Day" y-label="Running conversion rate (%)" y-min=3}
 :::
 
-Running rates cross twice in the first week. Stopping early would have been a coin flip.
+A leads on day 1 and B from day 2, but on day 3 the two rates are 0.02 points apart. Stopping then would have been a coin flip.
 
 ---
 
@@ -130,7 +130,7 @@ It says how surprising the data would be if A and B were equal.
 ::: column
 **Bayesian**
 
-$\Pr(\theta_B > \theta_A) \approx 0.98$, lift between 2% and 27%.
+$\Pr(\theta_B > \theta_A) \approx 0.98$, lift between 2% and 27% (90% interval).
 
 It says what we believe about B, given the data.
 :::
