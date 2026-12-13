@@ -64,8 +64,26 @@ fn delim(t: &str) -> String {
 fn node(n: &Node, s: &mut String, top: bool) {
     match n {
         Node::Row(v) => {
+            // Typst keeps a space written next to a text run, so a word set
+            // upright is glued to its neighbours: \mathrm{EVPI}(p) is tight.
+            let mut glue: Option<usize> = None;
             for c in v {
+                let text = matches!(c, Node::Text(_));
+                if text {
+                    s.truncate(s.trim_end().len());
+                }
+                let at = s.len();
                 node(c, s, false);
+                if let Some(m) = glue.take() {
+                    if m <= at {
+                        let tail = s[at..].trim_start().to_string();
+                        s.truncate(at);
+                        s.push_str(&tail);
+                    }
+                }
+                if text {
+                    glue = Some(s.len());
+                }
             }
         }
         Node::Sym { text, class, upright } => {
@@ -237,6 +255,13 @@ fn fence(t: &str, class: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upright_words_sit_tight_against_their_neighbours() {
+        let t = super::write(&crate::math::parse(r"\mathrm{EVPI}(p) + \text{if } x").unwrap());
+        assert!(t.contains("\"EVPI\"\\("), "{t}");
+        assert!(t.contains("\"if \"x"), "{t}");
+    }
+
     use crate::math::parse;
 
     #[test]

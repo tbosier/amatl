@@ -82,6 +82,15 @@ error that points at the reference.
 Write references inside brackets. A bare `@fig:trend` prints as typed, and
 `amatl check` warns about it.
 
+Headings are numbered by default. Put `{-}` or `{.unnumbered}` after a
+heading to leave it out of the numbering, as for a summary or a preface:
+
+```markdown
+# Summary {-}
+```
+
+A reference to a section without a number prints its title in quotes.
+
 ## Math
 
 Inline math goes between single dollar signs, display math between double
@@ -115,9 +124,12 @@ Set `bibliography:` to a BibTeX file and cite by key:
 | `[@gelman2013, p. 4]` | (Gelman et al. 2013, 4) |
 | `[@gelman2013; @kohavi2020]` | both, in one parenthesis |
 | `[-@gelman2013]` | 2013, for when the name is already in the sentence |
+| `[-@gelman2013, p. 4]` | 2013, 4 |
 
 The bibliography goes at the end, or wherever you put a
-`::: bibliography` block. Citing a key that is not in the file is an error.
+`::: bibliography` block. Citing a key that is not in the file is an error,
+and a key written without brackets (`@gelman2013`) prints as typed and gets
+a warning.
 
 ## Blocks
 

@@ -619,7 +619,7 @@ impl T<'_> {
                 }
                 lab += "#text(style: \"normal\")[\\.]";
                 let style = if kind.italic_body() { "#set text(style: \"italic\")\n" } else { "" };
-                let _ = write!(o, "#block(above: 1.2em, below: 1.2em, width: 100%)[#set par(first-line-indent: 0pt)\n{style}");
+                let _ = write!(o, "#block(above: 1.2em, below: 1.2em, width: 100%)[#set par(first-line-indent: (amount: 1.3em, all: false))\n{style}");
                 let mut inner = String::new();
                 match body.split_first() {
                     Some((Block { kind: BlockKind::Para(v), .. }, rest)) => {

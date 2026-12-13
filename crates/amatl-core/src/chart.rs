@@ -790,7 +790,8 @@ impl Chart {
                         s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", se.name));
                     }
                     let few = se.pts.len() <= 12;
-                    let last = se.pts.iter().rposition(Option::is_some);
+                    // The end gets a dot only when a direct label hangs off it.
+                    let last = se.pts.iter().rposition(Option::is_some).filter(|_| direct.contains(&i));
                     for (k, p) in se.pts.iter().enumerate() {
                         let Some(p) = p else { continue };
                         if few || Some(k) == last {

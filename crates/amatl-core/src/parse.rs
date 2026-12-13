@@ -1218,18 +1218,23 @@ impl MdBuilder<'_, '_, '_> {
                     let inl = self.inlines(TagEnd::Paragraph);
                     out.extend(split_para(inl, span));
                 }
-                Event::Start(Tag::Heading { level, id, attrs, classes: _ }) => {
+                Event::Start(Tag::Heading { level, id, attrs, classes }) => {
+                    // The markdown parser drops one-letter attributes, so `{-}`
+                    // is read from the heading's own line.
+                    let line = self.p.text.get(span.clone()).unwrap_or("").lines().next().unwrap_or("").trim_end();
+                    let short = line.ends_with('}') && line.rfind('{').is_some_and(|o| line[o + 1..line.len() - 1].split_whitespace().any(|w| w == "-"));
+                    let unnumbered = short || classes.iter().any(|c| c.as_ref() == "unnumbered");
                     let lvl = *level as u8;
                     let mut text = self.inlines(TagEnd::Heading(*level));
                     let mut layout = None;
                     for (k, v) in attrs {
                         match (k.as_ref(), v) {
                             ("layout", Some(v)) => layout = Some(v.to_string()),
-                            (k, _) => self.p.diags.push(Diagnostic::warning("N162", format!("headings take only an id and layout=, not `{k}`")).at(span.clone())),
+                            (k, _) => self.p.diags.push(Diagnostic::warning("N162", format!("headings take only an id, layout= and {{-}}, not `{k}`")).at(span.clone())),
                         }
                     }
                     trim_inlines(&mut text);
-                    out.push(Block { span, id: id.as_ref().map(|s| s.to_string()), kind: BlockKind::Heading { level: lvl, text, number: None, layout, appendix: false } });
+                    out.push(Block { span, id: id.as_ref().map(|s| s.to_string()), kind: BlockKind::Heading { level: lvl, text, number: None, layout, appendix: false, unnumbered } });
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     let b = self.blocks(Some(TagEnd::BlockQuote(None)));

@@ -66,7 +66,7 @@ fn number(doc: &mut Document, diags: &Diags) {
                 );
                 return;
             }
-            labels.insert(id.clone(), Label { kind, number: num.to_string(), span: span.clone() });
+            labels.insert(id.clone(), Label { kind, number: num.to_string(), span: span.clone(), title: String::new() });
         }
     };
     let mut in_appendix = false;
@@ -80,10 +80,13 @@ fn number(doc: &mut Document, diags: &Diags) {
                 c.appendix = Some(0);
                 c.sec = [0; 3];
             }
-            BlockKind::Heading { level, number, appendix, .. } => {
+            BlockKind::Heading { level, number, appendix, unnumbered, text, .. } => {
                 *appendix = in_appendix;
-                if deck || numbering == Numbering::None || *level > 3 {
+                if deck || numbering == Numbering::None || *level > 3 || *unnumbered {
                     add(&id, LabelKind::Section, "", &span, labels);
+                    if let Some(l) = id.as_ref().and_then(|i| labels.get_mut(i)) {
+                        l.title = crate::ir::plain(text);
+                    }
                     return;
                 }
                 let l = (*level - 1) as usize;
@@ -337,7 +340,7 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
                     }
                     match labels.get(target) {
                         Some(l) if !l.number.is_empty() => out.push(Inline::Ref { target: target.clone(), text: l.kind.refer(&l.number) }),
-                        Some(_) => out.push(Inline::Ref { target: target.clone(), text: "this section".into() }),
+                        Some(l) => out.push(Inline::Ref { target: target.clone(), text: format!("\u{201c}{}\u{201d}", l.title) }),
                         None => {
                             let mut d = Diagnostic::error("N104", format!("no label `{target}`")).at(span.clone());
                             if let Some(s) = suggest(target, label_names.iter().map(String::as_str)) {
@@ -556,6 +559,22 @@ mod tests {
         assert_eq!(doc.bibliography.len(), 1);
         assert!(texts(&doc).contains("MacKay 2003, 4"), "{}", texts(&doc));
         assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Bibliography)));
+    }
+
+    #[test]
+    fn unnumbered_headings_are_skipped_and_named_by_title() {
+        let (doc, diags) = compile("# Summary {-}\n\nSee [@sec:n] and [@sec:m].\n\n# Method {#sec:m}\n\n# Notes {#sec:n .unnumbered}\n\n# End\n", &NoFiles);
+        assert!(diags.is_empty(), "{diags:?}");
+        let nums: Vec<Option<String>> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::Heading { number, .. } => Some(number.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nums, vec![None, Some("1".into()), None, Some("2".into())]);
+        assert!(texts(&doc).contains("See \u{201c}Notes\u{201d} and Section 1."), "{}", texts(&doc));
     }
 
     #[test]

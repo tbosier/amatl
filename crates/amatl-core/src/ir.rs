@@ -32,6 +32,8 @@ pub struct Label {
     pub kind: LabelKind,
     pub number: String,
     pub span: Span,
+    /// A heading's text, printed by references to a section with no number.
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +232,8 @@ impl Visual {
 
 #[derive(Debug, Clone)]
 pub enum BlockKind {
-    Heading { level: u8, text: Vec<Inline>, number: Option<String>, layout: Option<String>, appendix: bool },
+    /// `unnumbered` comes from `{-}` or `{.unnumbered}` after the heading.
+    Heading { level: u8, text: Vec<Inline>, number: Option<String>, layout: Option<String>, appendix: bool, unnumbered: bool },
     Para(Vec<Inline>),
     List { start: Option<u64>, items: Vec<ListItem> },
     Quote(Vec<Block>),

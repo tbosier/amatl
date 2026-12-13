@@ -128,3 +128,4 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 }
+
