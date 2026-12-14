@@ -105,7 +105,16 @@
   const notesBtn = document.querySelector(".deckbar .shownotes");
   let s = 0, step = 0;
   const steps = el => [...el.querySelectorAll(".step")];
-  const fromHash = () => { const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash); return m ? [Math.min(slides.length, Math.max(1, +m[1])) - 1, +(m[2] || 0)] : null; };
+  // `#3` or `#3.2` is a slide and step. Any other hash is an id, as a
+  // cross-reference writes it: go to the slide that holds it, fully shown.
+  const fromHash = () => {
+    const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
+    if (m) return [Math.min(slides.length, Math.max(1, +m[1])) - 1, +(m[2] || 0)];
+    let t = null;
+    try { t = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null; } catch (_) { t = null; }
+    const k = t ? slides.indexOf(t.closest(".slide")) : -1;
+    return k >= 0 ? [k, steps(slides[k]).length] : null;
+  };
 
   function render(enter) {
     slides.forEach((el, k) => { el.classList.toggle("on", k === s); el.setAttribute("aria-hidden", k === s || !deck.classList.contains("present") ? "false" : "true"); });

@@ -39,6 +39,7 @@ pub struct Label {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabelKind {
     Section,
+    Slide,
     Appendix,
     Figure,
     Table,
@@ -50,6 +51,7 @@ impl LabelKind {
     pub fn word(self) -> &'static str {
         match self {
             LabelKind::Section => "Section",
+            LabelKind::Slide => "Slide",
             LabelKind::Appendix => "Appendix",
             LabelKind::Figure => "Figure",
             LabelKind::Table => "Table",

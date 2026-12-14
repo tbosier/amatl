@@ -96,6 +96,11 @@ struct Deck<'a> {
     media: Vec<(String, Vec<u8>)>,
     media_ix: HashMap<Vec<u8>, String>,
     warnings: Vec<Diagnostic>,
+    /// Blocks inside callouts and theorems that a text box cannot hold,
+    /// by slide, so the build can say what PowerPoint leaves out.
+    lost: RefCell<Vec<(usize, &'static str)>>,
+    slide_ix: std::cell::Cell<usize>,
+    first_slide: usize,
     fns: RefCell<Vec<usize>>,
     math_cache: RefCell<HashMap<String, (Vec<u8>, f64, f64)>>,
     caps: HashMap<usize, f64>,
@@ -163,6 +168,9 @@ impl<'a> Deck<'a> {
             media: vec![],
             media_ix: HashMap::new(),
             warnings: vec![],
+            lost: RefCell::new(vec![]),
+            slide_ix: std::cell::Cell::new(0),
+            first_slide: doc.meta.first_slide_number(),
             fns: RefCell::new(vec![]),
             math_cache: RefCell::new(HashMap::new()),
             caps: crate::plan::chart_caps(doc, sw),
@@ -238,8 +246,8 @@ impl<'a> Deck<'a> {
 
     // ------------------------------------------------------- text blocks
 
-    /// Text-like blocks as paragraphs. Anything that is not text (a chart in
-    /// a callout, say) is written as its plain text, so nothing is lost.
+    /// Text-like blocks as paragraphs. A block that is not text (a chart in
+    /// a callout, say) keeps only the text inside it, and the build warns.
     fn text_paras(&self, blocks: &[Block], l: &Lay, mar: f64, out: &mut Vec<Para>) {
         let (size, color) = (l.size, l.color);
         for b in blocks {
@@ -336,6 +344,16 @@ impl<'a> Deck<'a> {
                 }
                 BlockKind::Notes(_) | BlockKind::AppendixStart | BlockKind::PageBreak | BlockKind::Rule => {}
                 _ => {
+                    let what = match &b.kind {
+                        BlockKind::Visual { .. } => Some("a chart or diagram"),
+                        BlockKind::Animation { .. } => Some("an animation"),
+                        BlockKind::Table { .. } => Some("a table"),
+                        BlockKind::Image { .. } | BlockKind::Figure { .. } => Some("an image"),
+                        _ => None,
+                    };
+                    if let Some(w) = what {
+                        self.lost.borrow_mut().push((self.slide_ix.get(), w));
+                    }
                     let t = plain_block(b);
                     if !t.trim().is_empty() {
                         let mut p = Para::new(vec![Run::new(t, self.body)], size, color);
@@ -684,6 +702,7 @@ impl<'a> Deck<'a> {
             self.title_slide();
         }
         for (si, s) in doc.slides.iter().enumerate() {
+            self.slide_ix.set(si);
             n += 1;
             let frames = s.blocks.iter().map(frames_in).max().unwrap_or(1).max(1);
             let notes = if s.notes.is_empty() { None } else { Some(notes_text(&s.notes)) };
@@ -696,7 +715,7 @@ impl<'a> Deck<'a> {
             }
             if over {
                 self.warnings.push(
-                    Diagnostic::warning("N402", format!("slide {} does not fit on one slide in PowerPoint", si + 1))
+                    Diagnostic::warning("N402", format!("slide {} does not fit on one slide in PowerPoint", si + doc.meta.first_slide_number()))
                         .help("split it at a --- line, or move detail into the notes")
                         .at(s.span.clone()),
                 );
@@ -1051,6 +1070,15 @@ impl<'a> Deck<'a> {
             z.write_all(&bytes).map_err(|e| format!("could not write the PowerPoint file: {e}"))?;
         }
         let bytes = z.finish().map_err(|e| format!("could not write the PowerPoint file: {e}"))?.into_inner();
+        let first = self.first_slide;
+        let mut lost = self.lost.take();
+        lost.dedup();
+        for (si, w) in lost {
+            self.warnings.push(
+                Diagnostic::warning("N403", format!("slide {}: {w} inside a callout or theorem is left out of the PowerPoint file", si + first))
+                    .help("put it at the top level of the slide to keep it"),
+            );
+        }
         Ok((bytes, self.warnings))
     }
 }

@@ -66,7 +66,7 @@ pub fn paged(doc: &Document) -> Result<Paged, String> {
             if let (Some(a), Some(b)) = (starts[k], starts[k + 1]) {
                 if b > a + 1 {
                     warnings.push(
-                        Diagnostic::warning("N401", format!("slide {} does not fit on one slide in the PDF", k + 1))
+                        Diagnostic::warning("N401", format!("slide {} does not fit on one slide in the PDF", k + doc.meta.first_slide_number()))
                             .help("split it at a --- line, or move detail into the notes"),
                     );
                 }

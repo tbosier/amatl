@@ -58,6 +58,14 @@ pub struct Meta {
     pub keywords: Vec<String>,
 }
 
+impl Meta {
+    /// The footer number of the first authored slide: 2 when a title slide
+    /// comes before it.
+    pub fn first_slide_number(&self) -> usize {
+        1 + usize::from(self.title_slide && !self.title.is_empty())
+    }
+}
+
 impl Default for Meta {
     fn default() -> Self {
         Meta {

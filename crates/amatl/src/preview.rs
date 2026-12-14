@@ -94,23 +94,34 @@ pub fn serve(file: &Path, port: u16, theme: Option<String>) -> Result<ExitCode, 
         let state = state.clone();
         let shell = shell.clone();
         std::thread::spawn(move || {
-            let _ = handle(stream, &state, &shell);
+            let _ = handle(stream, &state, &shell, port);
         });
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str) -> std::io::Result<()> {
+fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str, port: u16) -> std::io::Result<()> {
     s.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
     let mut line = String::new();
     let mut r = BufReader::new(s.try_clone()?);
     r.read_line(&mut line)?;
-    // Drain headers.
+    // Read the headers, keeping Host. A page on another site can point its
+    // own name at 127.0.0.1 (DNS rebinding); its requests carry that name,
+    // so only local names are answered.
+    let mut host = String::new();
     loop {
         let mut h = String::new();
         if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
             break;
         }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("host") {
+                host = v.trim().to_ascii_lowercase();
+            }
+        }
+    }
+    if !local_host(&host, port) {
+        return s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let path = path.split('?').next().unwrap_or("/");
@@ -127,4 +138,21 @@ fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str) -> std::io::Resul
     )?;
     s.write_all(body.as_bytes())?;
     s.flush()
+}
+
+/// True for the names this machine uses for itself, on the preview's port.
+fn local_host(host: &str, port: u16) -> bool {
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|n| host == format!("{n}:{port}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_local_names_are_answered() {
+        assert!(super::local_host("127.0.0.1:4317", 4317));
+        assert!(super::local_host("localhost:4317", 4317));
+        assert!(!super::local_host("evil.example:4317", 4317));
+        assert!(!super::local_host("127.0.0.1:80", 4317));
+        assert!(!super::local_host("", 4317));
+    }
 }

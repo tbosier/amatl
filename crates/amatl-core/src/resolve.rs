@@ -165,10 +165,13 @@ fn number(doc: &mut Document, diags: &Diags) {
         }
     };
     if deck {
+        // A reference names the slide by the number in its footer, which
+        // counts the title slide when there is one.
+        let first = doc.meta.first_slide_number();
         for (i, s) in doc.slides.iter_mut().enumerate() {
             s.number = i + 1;
             if let Some(id) = &s.id {
-                add(&Some(id.clone()), LabelKind::Section, &(i + 1).to_string(), &s.span, &mut labels);
+                add(&Some(id.clone()), LabelKind::Slide, &(i + first).to_string(), &s.span, &mut labels);
             }
             walk_mut(&mut s.blocks, &mut |b| f(b, &mut c, &mut labels));
         }
@@ -442,7 +445,8 @@ fn words(kind: LabelKind) -> &'static [&'static str] {
         LabelKind::Figure => &["figure", "fig.", "figures", "figs."],
         LabelKind::Table => &["table", "tab.", "tables"],
         LabelKind::Equation => &["equation", "eq.", "equations", "eqs.", "eqn."],
-        LabelKind::Section => &["section", "sec.", "sections", "§", "slide"],
+        LabelKind::Section => &["section", "sec.", "sections", "§"],
+        LabelKind::Slide => &["slide", "slides"],
         LabelKind::Appendix => &["appendix", "app."],
         LabelKind::Theorem(TheoremKind::Theorem) => &["theorem", "thm."],
         LabelKind::Theorem(TheoremKind::Lemma) => &["lemma"],
@@ -579,6 +583,14 @@ mod tests {
             .collect();
         assert_eq!(nums, vec![None, Some("1".into()), None, Some("2".into())]);
         assert!(texts(&doc).contains("See \u{201c}Notes\u{201d} and Section 1."), "{}", texts(&doc));
+    }
+
+    #[test]
+    fn slide_references_use_the_footer_number() {
+        let (doc, diags) = compile("---\nkind: deck\ntitle: T\n---\n\n# Intro\n\nSee [@slide:end].\n\n---\n\n# End {#slide:end}\n\nE.\n", &NoFiles);
+        assert!(diags.is_empty(), "{diags:?}");
+        let l = &doc.labels["slide:end"];
+        assert_eq!((l.kind, l.number.as_str()), (LabelKind::Slide, "3"));
     }
 
     #[test]
