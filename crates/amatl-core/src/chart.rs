@@ -60,7 +60,9 @@ pub struct ChartSpec {
     pub hline: Vec<(f64, String)>,
     pub vline: Vec<(String, String)>,
     pub unit: String,
-    pub values: bool,
+    /// Value labels on bars: `Some` when the author said, `None` to let
+    /// the chart decide (labels when there are few bars to label).
+    pub values: Option<bool>,
     /// Height as a fraction of width.
     pub aspect: f64,
     pub alt: String,
@@ -86,7 +88,7 @@ impl ChartSpec {
             hline: vec![],
             vline: vec![],
             unit: String::new(),
-            values: false,
+            values: None,
             aspect: 0.56,
             alt: String::new(),
         }
@@ -767,7 +769,7 @@ impl Chart {
                         if p.lo < p.hi {
                             whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4));
                         } else if !spec.stack
-                            && (spec.values || (!multi && self.cats.len() <= 8 && spec.ty == ChartType::Bar))
+                            && spec.values.unwrap_or(!multi && self.cats.len() <= 8 && spec.ty == ChartType::Bar)
                         {
                             let l = fmt(p.y);
                             if width(&l, Font::Sans, size) < slot / groups {
@@ -951,7 +953,7 @@ impl Chart {
                         .tip(t);
                     if p.lo < p.hi {
                         s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1);
-                    } else if groups <= 3.0 {
+                    } else if spec.values.unwrap_or(groups <= 3.0) {
                         let l = fmt(p.y);
                         let (tx, an) =
                             if p.y < 0.0 { (b - size * 0.4, Anchor::End) } else { (b + size * 0.4, Anchor::Start) };
@@ -1188,6 +1190,25 @@ mod tests {
         let c = build(ChartSpec::new(ChartType::Line), grid("x,y\n1,90\n2,100\n")).unwrap();
         let svg = c.draw(400.0, None, 10.0).svg(&Palette::light(&ink("texotli").unwrap()), false, "a");
         assert!(svg.contains("axis starts at"), "{svg}");
+    }
+
+    #[test]
+    fn values_option_is_obeyed_both_ways() {
+        let labels = |horizontal: bool, values: Option<bool>, csv: &str| {
+            let mut spec = ChartSpec::new(ChartType::Bar);
+            spec.horizontal = horizontal;
+            spec.values = values;
+            let c = build(spec, grid(csv)).unwrap();
+            c.draw(480.0, None, 10.0).items.iter().filter(|it| it.key.starts_with("val:")).count()
+        };
+        let one = "g,v\na,1\nb,2\n";
+        let four = "g,p,q,r,s\na,1,2,3,4\nb,2,3,4,5\n";
+        for h in [false, true] {
+            assert_eq!(labels(h, None, one), 2, "default, one series, horizontal={h}");
+            assert_eq!(labels(h, Some(false), one), 0, "values=false, horizontal={h}");
+            assert_eq!(labels(h, None, four), 0, "default, four series, horizontal={h}");
+            assert_eq!(labels(h, Some(true), four), 8, "values=true, horizontal={h}");
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub fn paged(doc: &Document) -> Result<Paged, String> {
     }
     let world = Closed::new(src, files);
     let out = typst::compile::<PagedDocument>(&world);
+    let typst_warnings: Vec<String> = out.warnings.iter().map(|w| w.message.to_string()).collect();
     let pd = out.output.map_err(|errs| {
         let mut m = String::from("the PDF writer failed (this is a bug in Amatl, please report it):");
         for e in errs.iter().take(5) {
@@ -48,6 +49,10 @@ pub fn paged(doc: &Document) -> Result<Paged, String> {
         m
     })?;
     let mut warnings = vec![];
+    // The PDF engine's own warnings (a missing glyph, say) are passed on.
+    for m in typst_warnings.into_iter().collect::<std::collections::BTreeSet<_>>() {
+        warnings.push(Diagnostic::warning("N405", format!("the PDF writer warns: {m}")));
+    }
     // A slide whose content runs onto a second page has overflowed.
     if slides > 0 {
         let intro = pd.introspector();

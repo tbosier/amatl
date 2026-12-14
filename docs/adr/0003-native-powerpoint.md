@@ -13,9 +13,10 @@ cannot be edited.
 Write Office Open XML by hand. Titles are title placeholders, text is
 paragraphs, tables are tables, equations are Office Math, and charts and
 diagrams are ordinary shapes. Animation frames become ordered slides
-joined by a Morph transition. The parts were validated against the
-ECMA-376 schemas while the backend was written; that check is not yet
-part of the automated tests, which cover the package structure.
+joined by a Morph transition. The parts of the example deck were
+checked by hand against the ISO/IEC 29500 transitional schemas, with each
+Office extension replaced by its fallback. That check is not part of the
+automated tests, which cover the package structure.
 
 ## Consequences
 

@@ -29,10 +29,10 @@ bibliography: refs.bib
 | `ink` | `texotli`, `nocheztli`, `xiuquilitl`, `tlilli`, or a hex color in quotes | by theme |
 | `page` | `a4`, `letter` | `a4` |
 | `numbering` | `none`, `global`, `section` | `global` |
-| `toc` | `true`, `false` | `false` |
-| `cover` | `true`, `false` | `false` |
+| `toc` | `true`, `false` | `true` for reports and books, else `false` |
+| `cover` | `true`, `false` | `true` for reports and books, else `false` |
 | `bibliography` | path to a BibTeX file | none |
-| `citation-style` | `author-date`, `chicago-author-date`, `apa`, `numeric`, `ieee`, `nature`, `mla`, `american-physics-society` | `author-date` |
+| `citation-style` | `author-date` (the same as `chicago-author-date`), `apa`, `numeric` (the same as `ieee`), `nature`, `mla`, `american-physics-society` | `author-date` |
 | `language` | a language tag such as `en` or `fr` | `en` |
 | `keywords` | a list, or text separated by commas | none |
 | `aspect` (decks) | `"16:9"` or `"4:3"`, with the quotes | `"16:9"` |
@@ -184,7 +184,7 @@ Stores by region, 2026.
 :::
 ```
 
-The text inside is the caption. `src` may be PNG, JPEG, GIF, WebP or SVG.
+The text inside is the caption. `src` may be PNG, JPEG or SVG.
 SVG files are cleaned before use: scripts, event handlers and outside links
 are removed. Paths stay inside the document's folder.
 
@@ -214,7 +214,8 @@ the block. The other text inside is the caption.
 | `title`, `x-label`, `y-label`, `unit` | labels |
 | `y-min`, `y-max` | fix the axis; a y axis that does not start at zero says so |
 | `highlight` | series or categories to draw in color while the rest go gray |
-| `horizontal`, `stack`, `values` | `true` or `false`: bars sideways, stacked, or labeled with values |
+| `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
+| `values` | `true` or `false`: label each bar with its value. Unset, bars are labeled when there are few of them |
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
 | `height` | `short`, `tall` or `square` |
 | `alt` | a text description; one is written for you if you leave it out |
@@ -287,8 +288,23 @@ get cuts instead of motion. An animation holds at most 60 frames.
 
 ### Reveal and notes (decks)
 
-`::: reveal` content appears on the next click. `::: notes` holds speaker
+`::: reveal` content appears on the next step: an arrow key, space or a
+swipe in the web deck, a click in PowerPoint. `::: notes` holds speaker
 notes, which show in the web deck's notes panel and in PowerPoint's notes.
+
+### Appendix
+
+Put appendices inside an `appendix` block at the top level. Its top-level
+headings are lettered A, B and so on, and figures, tables and equations
+inside take the letter. Refer to an appendix heading with an `app:` label.
+
+```markdown
+:::: appendix
+# Methods {#app:methods}
+
+## Simulated demand
+::::
+```
 
 ### Bibliography and page break
 

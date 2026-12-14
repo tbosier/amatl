@@ -166,7 +166,7 @@ For the uniform, even the normal rule's 385 draws give a failure rate of 0.00061
 
 **The remaining gap is the price of not knowing the variance.** By [@eq:bracket], no rule that holds for every distribution on $[0, 1]$ can ask for fewer than $n_\text{coin}$ draws, and $n_H$ is at most 2.19 times $n_\text{coin}$ in [@tbl:sizes]. In those settings such a rule could save at most about 54 percent of the draws Hoeffding's rule asks for. For smoother targets the rules overshoot by much more, as [@tbl:spread] shows, because they cannot use the fact that the variance is small. Bounds that do use it, such as Bernstein's inequality and its empirical versions, are the natural next step [@boucheron2013].
 
-A limit of this note is that the lower end of the bracket in [@eq:bracket] comes from one distribution. Showing that the coin is the worst case, or finding a worse one, would turn the bracket into an exact value of $n^\ast$.
+A limit of this note is that the lower end of the bracket in [@eq:bracket] comes from one distribution. Finding a worse distribution would raise the lower end; only showing that the coin is the worst case would turn the bracket into an exact value of $n^\ast$.
 
 [^exact]: For $n$ flips, $\lvert \bar X_n - 1/2 \rvert \ge \varepsilon$ holds exactly when $S \le \lfloor n(1 - 2\varepsilon)/2 \rfloor$ or $n - S \le \lfloor n(1 - 2\varepsilon)/2 \rfloor$, two disjoint events of equal probability. The script evaluates this with the binomial distribution function and checks it against exact rational sums at $n = 385$ and $n = 401$.
 

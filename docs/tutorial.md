@@ -31,36 +31,38 @@ Change the title and author.
 amatl preview paper.md
 ```
 
-Open the address it prints (`http://127.0.0.1:4317/`). Each time you save,
-the page rebuilds and keeps your scroll position. If you make a mistake,
+Open the address it prints (`http://127.0.0.1:4317/`). Each time you save
+the document or a file it uses, the page rebuilds and keeps your scroll
+position. Preview watches the document's folder and three levels of
+folders below it, up to 5,000 entries, and skips hidden folders, `out`,
+`target` and `node_modules`. If you make a mistake,
 the page shows the problem and where it is instead of the document.
 Nothing is served beyond your own computer.
 
 ## 3. Math, labels and references
 
-Add a display equation with a label:
+`paper.md` already has a display equation with a label:
 
 ```markdown
-The posterior is proportional to the likelihood times the prior:
-
 $$
-p(\theta \mid y) \propto p(y \mid \theta)\, p(\theta)
+p(\theta \mid y) = \frac{p(y \mid \theta)\, p(\theta)}{p(y)}
 $$ {#eq:bayes}
 
-We use [@eq:bayes] throughout.
+Equation [@eq:bayes] is Bayes' rule. Section [@sec:results] shows the data.
 ```
 
-`[@eq:bayes]` prints as "Equation (1)" and links to it. The same works for
+`[@eq:bayes]` prints as "Equation (1)" and links to it. Amatl drops the
+word you typed before it, so you never get "Equation Equation (1)". The same works for
 sections (`{#sec:...}`), figures (`{#fig:...}`), tables (`{#tbl:...}`) and
 theorems (`{#thm:...}`). Renumbering is automatic.
 
 ## 4. A chart from a CSV
 
-`data.csv` came with the template. Plot it:
+`data.csv` came with the template, and `paper.md` already plots it:
 
 ```markdown
-::: chart {#fig:trend type=line data="data.csv" x=year y=sales,costs y-label="Millions of dollars"}
-Sales grew faster than costs.
+::: chart {#fig:trend type=line data=data.csv x=year y=sales,costs y-label="Millions of dollars"}
+Sales grew faster than costs after 2021.
 :::
 ```
 
@@ -129,21 +131,23 @@ slide at once.
 
 ## 8. An animation
 
-An animation is a figure with frames. Here the same chart moves through
-three days of data:
+An animation is a figure with frames. Copy `posterior_day3.csv`,
+`posterior_day7.csv` and `posterior_day14.csv` from `examples/talk` in
+this repository into your folder. Then the same chart moves through three
+days of data:
 
 ```markdown
 ::::: animation {#fig:belief transition=morph}
 :::: frame {title="Day 3"}
-::: chart {type=line data="day3.csv" x=rate y=A,B}
+::: chart {type=line data="posterior_day3.csv" x=rate y=A,B}
 :::
 ::::
 :::: frame {title="Day 7"}
-::: chart {type=line data="day7.csv" x=rate y=A,B}
+::: chart {type=line data="posterior_day7.csv" x=rate y=A,B}
 :::
 ::::
 :::: frame {title="Day 14"}
-::: chart {type=line data="day14.csv" x=rate y=A,B}
+::: chart {type=line data="posterior_day14.csv" x=rate y=A,B}
 :::
 ::::
 :::::

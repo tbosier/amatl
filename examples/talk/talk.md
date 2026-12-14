@@ -24,9 +24,9 @@ The data in this talk is simulated. make_data.py writes it with a fixed seed and
 | A, current | 9,756 | 420 | 4.31% |
 | B, new | 9,729 | 477 | 4.90% |
 
-Visitors were split at random by session.[^sim]
+Each arm got about 700 visits a day.[^sim]
 
-[^sim]: Simulated data with true rates of 4.2% and 4.8%. See make_data.py.
+[^sim]: Simulated: each day, each arm gets 660 to 740 visits, and each visit orders with probability 4.2% (A) or 4.8% (B). See make_data.py.
 
 ::: notes
 Point out that the raw rates differ by about half a point. The question is whether that is noise.
@@ -48,7 +48,7 @@ We report $\Pr(\theta_B > \theta_A)$ and the relative lift $(\theta_B - \theta_A
 
 # What the data says {layout=figure}
 
-::: chart {#fig:post type=line data=posterior_day14.csv x=rate y=A,B x-label="Conversion rate (%)" y-label="Posterior density"}
+::: chart {#fig:post type=line data=posterior_day14.csv x=rate y=A,B x-label="Conversion rate (%)" y-label="Density per percentage point"}
 After 14 days the two posteriors barely overlap.
 :::
 

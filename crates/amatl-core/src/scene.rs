@@ -40,12 +40,16 @@ impl Paint {
             Paint::Series(i) => p.series[(i as usize).min(4)],
             Paint::Ramp(t) => ramp(p, t),
             Paint::OnRamp(t) => {
+                // Text on a heatmap cell: the theme's ink or paper when one
+                // reaches 4.5:1, else pure black or white. One of those two
+                // always reaches 4.58:1, whatever the cell's color.
                 let bg = ramp(p, t);
-                let (a, b) = (p.ink, p.paper);
-                if a.contrast(bg) >= b.contrast(bg) {
-                    a
+                let best = |a: Rgb, b: Rgb| if a.contrast(bg) >= b.contrast(bg) { a } else { b };
+                let pick = best(p.ink, p.paper);
+                if pick.contrast(bg) >= 4.5 {
+                    pick
                 } else {
-                    b
+                    best(Rgb(0, 0, 0), Rgb(255, 255, 255))
                 }
             }
         })
@@ -449,6 +453,26 @@ fn pieces(text: &str, font: Font) -> Vec<(String, Font)> {
 }
 
 
+
+#[cfg(test)]
+mod ramp_text {
+    use super::*;
+    use crate::theme::{ink, Palette};
+
+    #[test]
+    fn heatmap_labels_meet_aa_across_the_ramp() {
+        for name in ["texotli", "nocheztli", "xiuquilitl", "tlilli", "#365E7D", "#7A1F1F", "#000000"] {
+            let i = ink(name).unwrap();
+            for p in [Palette::light(&i), Palette::dark(&i)] {
+                for k in 0..=400 {
+                    let t = k as f64 / 400.0;
+                    let c = Paint::OnRamp(t).rgb(&p).unwrap().contrast(ramp(&p, t));
+                    assert!(c >= 4.5, "{name} dark={} t={t} is {c:.2}", p.dark);
+                }
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod font_runs {

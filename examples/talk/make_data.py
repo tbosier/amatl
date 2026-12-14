@@ -49,8 +49,10 @@ def posterior_csv(path, upto):
             dens = []
             for arm in "AB":
                 k, n = t[arm]
-                dens.append(beta_pdf(x, 1 + k, 1 + n - k))
-            w.writerow([f"{x * 100:.2f}", f"{dens[0]:.1f}", f"{dens[1]:.1f}"])
+                # The axis is in percent, so the density is per percentage
+                # point: divide by 100 and the curve still has area 1.
+                dens.append(beta_pdf(x, 1 + k, 1 + n - k) / 100)
+            w.writerow([f"{x * 100:.2f}", f"{dens[0]:.3f}", f"{dens[1]:.3f}"])
     return t
 
 

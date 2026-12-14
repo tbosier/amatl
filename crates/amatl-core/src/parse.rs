@@ -934,7 +934,7 @@ impl<'a> Parser<'a> {
         spec.highlight = list("highlight");
         spec.horizontal = flag(self, "horizontal");
         spec.stack = flag(self, "stack");
-        spec.values = flag(self, "values");
+        spec.values = attrs.attr("values").map(|_| flag(self, "values"));
         if let Some(h) = attrs.attr("height") {
             match h.value.as_str() {
                 "short" => spec.aspect = 0.4,

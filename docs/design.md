@@ -107,7 +107,10 @@ the legend is not the only way to tell them apart.
 Slides are 960 by 540 units (720 by 540 at 4:3) with fixed margins, body
 text at 26 units and titles at 40. One slide plan, shared by the PDF, web
 and PowerPoint outputs, measures the text on each slide and gives charts
-the room that is left, so a slide fits in all three or warns in all three.
+the room that is left. The PDF and the PowerPoint file each check the
+result and warn when a slide runs over (N401, N402). The web deck does not
+check; it uses the same plan, so a slide that fits in the PDF fits there
+too in our examples, but nothing tests that for every slide.
 
 ## What it avoids
 

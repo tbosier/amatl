@@ -15,7 +15,10 @@ role (ink, muted, series). Each backend only translates the scene.
 
 ## Consequences
 
-A chart has the same ticks, labels and line positions everywhere. Shapes
+At a given size, a chart has the same ticks, labels and line positions in
+every output. Sizes do differ: the web page draws an article's charts at
+several widths so phones get a narrower one, and a narrower chart can get
+fewer ticks than the PDF's. Shapes
 can carry keys, which is how Morph and the web animation know which line
 or node is which across frames. Text width is measured with the bundled
-fonts, so labels that fit in one output fit in the others.
+fonts, so labels that fit at one size fit at that size everywhere.

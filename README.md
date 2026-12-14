@@ -48,7 +48,7 @@ Pages and slides from the [examples](#examples), as Amatl prints them.
 
 - Markdown with math, numbered figures, tables, equations and theorems,
   cross-references (`[@fig:post]` prints "Figure 1"), footnotes, and
-  citations from a BibTeX file in eight styles.
+  citations from a BibTeX file in six styles.
 - Charts (line, scatter, bar, dot with intervals, histogram, heatmap) and
   box-and-arrow diagrams, written in the document and drawn the same way
   in every output.
@@ -63,7 +63,7 @@ Pages and slides from the [examples](#examples), as Amatl prints them.
 
 It does not run code. Analysis happens in your own scripts, which hand
 Amatl CSV files. That keeps builds safe and the same every time, and it
-keeps every number in the text traceable to the script that made it.
+keeps the numbers in the text traceable to the scripts that made them.
 
 ## Install
 
@@ -71,7 +71,7 @@ Amatl is one binary with its fonts and its PDF engine inside. Until there
 are prebuilt releases, build it with a recent stable Rust:
 
 ```sh
-cargo install --git https://github.com/tbosier/amatl amatl
+cargo install --locked --git https://github.com/tbosier/amatl amatl
 ```
 
 ## Start
@@ -90,9 +90,10 @@ The [tutorial](docs/tutorial.md) takes about fifteen minutes.
 ## Examples
 
 Each folder in [`examples/`](examples) has the source, its data, and the
-script that made the data. All the data are simulated, and the scripts
-print every number the documents quote. The scripts use only the Python
-standard library, except the paper's, which needs NumPy and SciPy.
+script that made the data. The data are simulated, or computed from
+formulas in the paper and the notes, and each script prints the numbers its
+document quotes. The scripts use only the Python standard library, except
+the paper's, which needs NumPy and SciPy.
 
 | Example | Kind and theme | Shows |
 |---|---|---|
