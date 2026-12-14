@@ -50,7 +50,8 @@ def posterior_csv(path, upto):
             for arm in "AB":
                 k, n = t[arm]
                 # The axis is in percent, so the density is per percentage
-                # point: divide by 100 and the curve still has area 1.
+                # point: divide by 100. The full curve has area 1; the
+                # plotted window and rounding leave a little less.
                 dens.append(beta_pdf(x, 1 + k, 1 + n - k) / 100)
             w.writerow([f"{x * 100:.2f}", f"{dens[0]:.3f}", f"{dens[1]:.3f}"])
     return t
@@ -87,3 +88,12 @@ for day in (3, 7, 14):
     t = posterior_csv(f"posterior_day{day}.csv", day)
     p, lo, mid, hi = prob_b_beats_a(day)
     print(f"day {day}: A {t['A'][0]}/{t['A'][1]} = {100 * t['A'][0] / t['A'][1]:.2f}%  B {t['B'][0]}/{t['B'][1]} = {100 * t['B'][0] / t['B'][1]:.2f}%  P(B>A) = {p:.3f}  lift 90% interval {100 * lo:.1f}% to {100 * hi:.1f}%, median {100 * mid:.1f}%")
+
+# The frequentist line on the last slide: a two-proportion z-test on the
+# 14-day totals, with the pooled rate under the null of no difference.
+t = totals(DAYS)
+(ka, na), (kb, nb) = t["A"], t["B"]
+pool = (ka + kb) / (na + nb)
+z = (kb / nb - ka / na) / math.sqrt(pool * (1 - pool) * (1 / na + 1 / nb))
+p_two = math.erfc(abs(z) / math.sqrt(2))
+print(f"two-proportion z-test, day {DAYS}: z = {z:.3f}, two-sided p = {p_two:.4f}")

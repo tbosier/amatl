@@ -116,7 +116,7 @@ $$
 n_\text{coin} \le n^\ast(\varepsilon, \delta) \le \min(n_C, n_H) .
 $$ {#eq:bracket}
 
-We do not know whether the coin is the worst distribution in $\mathcal{P}[0, 1]$ at every $n$, so [@eq:bracket] is a bracket, not an identity. We also report the normal approximation with the largest variance plugged in,
+The coin is not the worst distribution in $\mathcal{P}[0, 1]$ at every $n$ (the last paragraph of the discussion gives two cases), so [@eq:bracket] is a bracket, not an identity. We also report the normal approximation with the largest variance plugged in,
 
 $$
 n_N = \lceil \frac{z_{1 - \delta/2}^2 \, (b - a)^2}{4 \varepsilon^2} \rceil ,
@@ -166,7 +166,7 @@ For the uniform, even the normal rule's 385 draws give a failure rate of 0.00061
 
 **The remaining gap is the price of not knowing the variance.** By [@eq:bracket], no rule that holds for every distribution on $[0, 1]$ can ask for fewer than $n_\text{coin}$ draws, and $n_H$ is at most 2.19 times $n_\text{coin}$ in [@tbl:sizes]. In those settings such a rule could save at most about 54 percent of the draws Hoeffding's rule asks for. For smoother targets the rules overshoot by much more, as [@tbl:spread] shows, because they cannot use the fact that the variance is small. Bounds that do use it, such as Bernstein's inequality and its empirical versions, are the natural next step [@boucheron2013].
 
-A limit of this note is that the lower end of the bracket in [@eq:bracket] comes from one distribution. Finding a worse distribution would raise the lower end; only showing that the coin is the worst case would turn the bracket into an exact value of $n^\ast$.
+A limit of this note is that the lower end of the bracket in [@eq:bracket] comes from one distribution, and the coin is not always the worst one. At $\varepsilon = 0.01$, a coin with $p = (n - 1)/2n$ fails more often than the fair coin does, because the integer head counts fall differently: at $n = 6{,}850$ its failure probability is 0.1003 against the fair coin's 0.0979, so for $\delta = 0.10$ the true $n^\ast$ is larger than the table's lower end, and the same holds at $n = 16{,}650$ for $\delta = 0.01$ (0.0101 against 0.0099). The bracket is still correct, but its lower end is not tight. Finding $n^\ast$ exactly needs the worst case over all of $\mathcal{P}[0, 1]$, which this note does not settle.
 
 [^exact]: For $n$ flips, $\lvert \bar X_n - 1/2 \rvert \ge \varepsilon$ holds exactly when $S \le \lfloor n(1 - 2\varepsilon)/2 \rfloor$ or $n - S \le \lfloor n(1 - 2\varepsilon)/2 \rfloor$, two disjoint events of equal probability. The script evaluates this with the binomial distribution function and checks it against exact rational sums at $n = 385$ and $n = 401$.
 

@@ -50,7 +50,7 @@ A *probability* on $\Omega$ assigns to each event $A$ a number $\Pr(A)$ such tha
 
 These three rules are due in this form to Kolmogorov, and everything else in these notes follows from them.[^kolmogorov] The first says probabilities are not negative, the second that something must happen, and the third that probabilities of disjoint events add.
 
-[^kolmogorov]: The axioms appeared in Kolmogorov's 1933 monograph on the foundations of probability. Chapter 1 of Grimmett and Stirzaker ([-@grimmett2001]) gives a careful modern account, including why events must form a so-called $\sigma$-field when $\Omega$ is uncountable. We ignore that subtlety here: apart from the normal distribution in [@sec:normal], every sample space in these notes is finite or countable.
+[^kolmogorov]: The axioms appeared in Kolmogorov's 1933 monograph on the foundations of probability. Chapter 1 of Grimmett and Stirzaker ([-@grimmett2001]) gives a careful modern account, including why events must form a so-called $\sigma$-field when $\Omega$ is uncountable. We ignore that subtlety here. The examples have finite sample spaces; where the notes use an infinite sequence of trials or the normal distribution of [@sec:normal], the probabilities are taken as given.
 
 ::: theorem {#thm:basic title="Consequences of the axioms"}
 For any events $A$ and $B$:
@@ -453,7 +453,7 @@ The bound is safe but loose. The standard deviation of the average is $\sqrt{35/
 
 The law of large numbers justifies the expected value rule for a decision maker who faces many similar, independent decisions. Suppose the firm of [@ex:launch] makes 25 independent launches of this kind. The total payoff has mean $25 \times 50 = 1{,}250$ and, by equation [@eq:var-sum], standard deviation $\sqrt{25} \times 229.1 \approx 1{,}146$. The average payoff per launch has mean 50 and standard deviation about 45.8, a fifth of the standard deviation of a single launch. Averaging over many bets shrinks the risk of each.
 
-The law says nothing about a single decision, and it does not say that luck evens out. After a run of low die rolls, the next roll is still a fair die. The average recovers because later rolls swamp the early ones, not because the die compensates.[^gambler] The proof above also needs a finite variance (stronger versions need only a finite mean), and no version helps when the trials are strongly dependent. Twenty-five launches that all depend on the same economy are closer to one large bet than to twenty-five small ones.
+The law says nothing about a single decision, and it does not say that luck evens out. After a run of low die rolls, the next roll is still a fair die. The average recovers because later rolls swamp the early ones, not because the die compensates.[^gambler] The proof above also needs a finite variance (stronger versions need only a finite mean) and independent trials, and with strong dependence the average can fail to settle at the mean. Twenty-five launches that all depend on the same economy are closer to one large bet than to twenty-five small ones.
 
 [^gambler]: The belief that a fair die is "due" for a six after a long run without one is called the gambler's fallacy. Chapter III of Feller ([-@feller1968]), on fluctuations in coin tossing, shows how far intuition about runs of luck can be from the truth.
 

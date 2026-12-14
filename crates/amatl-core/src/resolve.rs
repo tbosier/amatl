@@ -33,7 +33,6 @@ impl Counters {
 
 fn letter(n: usize) -> String {
     let mut s = String::new();
-    // An appendix that opens with a subsection counts as Appendix A.
     let mut n = n.max(1);
     loop {
         s.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
@@ -91,6 +90,12 @@ fn number(doc: &mut Document, diags: &Diags) {
                     return;
                 }
                 let l = (*level - 1) as usize;
+                // An appendix that opens with a subsection counts as
+                // Appendix A, and the next top-level heading is B, so no two
+                // headings share a number.
+                if l > 0 && in_appendix && c.appendix == Some(0) {
+                    c.appendix = Some(1);
+                }
                 if l == 0 && in_appendix {
                     c.appendix = Some(c.appendix.unwrap_or(0) + 1);
                 } else {
@@ -251,8 +256,10 @@ enum Piece {
     Cite(Cited),
 }
 
-/// Every part of the group must parse, or none does: a part missing its
-/// `@` makes the whole group an error instead of vanishing.
+/// Every part of the group must parse, or none does: a later part missing
+/// its `@` makes the whole group an error instead of vanishing. (A bracket
+/// whose first part has no `@` is not read as a reference at all; it stays
+/// as the text it is.)
 fn parse_pending(raw: &str) -> Vec<(Piece, String)> {
     raw.split(';')
         .map(|part| {
@@ -583,6 +590,15 @@ mod tests {
             .collect();
         assert_eq!(nums, vec![None, Some("1".into()), None, Some("2".into())]);
         assert!(texts(&doc).contains("See \u{201c}Notes\u{201d} and Section 1."), "{}", texts(&doc));
+    }
+
+    #[test]
+    fn appendix_numbers_are_never_shared() {
+        let src = "---\nnumbering: section\n---\n\n# Intro\n\n:::: appendix\n## Early {#app:early}\n\n# First {#app:first}\n\n## Sub {#app:sub}\n::::\n";
+        let (doc, diags) = compile(src, &NoFiles);
+        assert!(diags.is_empty(), "{diags:?}");
+        let n = |k: &str| doc.labels[k].number.clone();
+        assert_eq!((n("app:early"), n("app:first"), n("app:sub")), ("A.1".into(), "B".into(), "B.1".into()));
     }
 
     #[test]

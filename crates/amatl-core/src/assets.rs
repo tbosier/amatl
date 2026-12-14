@@ -169,7 +169,7 @@ const ATTRS: &[&str] = &[
     "text-anchor", "dominant-baseline", "dx", "dy", "offset", "stop-color", "stop-opacity", "gradientUnits",
     "gradientTransform", "x1", "spreadMethod", "fx", "fy", "markerWidth", "markerHeight", "refX", "refY", "orient",
     "markerUnits", "marker-start", "marker-mid", "marker-end", "patternUnits", "patternTransform", "maskUnits",
-    "clipPathUnits", "visibility", "display", "letter-spacing", "href", "xml:space",
+    "clipPathUnits", "visibility", "display", "letter-spacing", "href", "xml:space", "xml:lang",
 ];
 
 /// Rebuild an SVG from allowed elements and attributes. Scripts, event
@@ -226,6 +226,7 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
     if depth == 0 {
         out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
     }
+    let mut has_href = false;
     for a in n.attributes() {
         let k = a.name();
         let ns = a.namespace();
@@ -236,12 +237,27 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
         if (xml_ns && !matches!(k, "space" | "lang")) || (ns.is_some() && !xml_ns && !is_href) {
             continue;
         }
+        let k = match (xml_ns, k) {
+            (true, "space") => "xml:space",
+            (true, "lang") => "xml:lang",
+            _ => k,
+        };
         if !ATTRS.contains(&k) {
             continue;
         }
         let v = a.value();
-        if k == "href" && !v.trim_start().starts_with('#') {
-            continue; // only references inside the file
+        if k == "href" {
+            // Only a plain reference to an id in this file, kept once even
+            // when both href and xlink:href are given.
+            let local = v.strip_prefix('#').is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_alphanumeric() || "-_.:".contains(c)));
+            if !local || has_href {
+                continue;
+            }
+            has_href = true;
+        }
+        // CSS escapes could spell url( another way; no allowed value needs one.
+        if v.contains('\\') {
+            continue;
         }
         let lower = v.to_ascii_lowercase();
         // Every url( must point inside the file, not just one of them.
@@ -252,11 +268,6 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
         if lower.contains("javascript:") || lower.contains("expression(") {
             continue;
         }
-        let k = match (xml_ns, k) {
-            (true, "space") => "xml:space",
-            (true, "lang") => "xml:lang",
-            _ => k,
-        };
         out.push_str(&format!(" {k}=\"{}\"", esc::attr(v)));
     }
     out.push('>');
@@ -282,6 +293,13 @@ mod tests {
         assert!(!out.contains("x.example"), "{out}");
         assert!(out.contains("href=\"#g\""), "{out}");
         assert!(out.contains("fill=\"url(#g)\""), "{out}");
+        // Leading whitespace, CSS escapes, and a second href.
+        let tricky = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\" xml:space=\"preserve\"><use href=\"\u{2003}#g\"/><rect width=\"1\" height=\"1\" fill=\"u\\72l(https://x.example/e)\"/><use href=\"#g\" xlink:href=\"#h\"/></svg>";
+        let (out, _, _) = sanitize_svg(tricky).unwrap();
+        assert!(!out.contains("x.example") && !out.contains('\u{2003}'), "{out}");
+        assert_eq!(out.matches("href=").count(), 1, "{out}");
+        assert!(out.contains("xml:space=\"preserve\""), "{out}");
+        assert!(roxmltree::Document::parse(&out).is_ok(), "{out}");
     }
 
     #[test]

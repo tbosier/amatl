@@ -91,8 +91,8 @@ The [tutorial](docs/tutorial.md) takes about fifteen minutes.
 
 Each folder in [`examples/`](examples) has the source, its data, and the
 script that made the data. The data are simulated, or computed from
-formulas in the paper and the notes, and each script prints the numbers its
-document quotes. The scripts use only the Python standard library, except
+formulas in the paper, the notes and the explainer, and each script
+prints the numbers its document quotes. The scripts use only the Python standard library, except
 the paper's, which needs NumPy and SciPy.
 
 | Example | Kind and theme | Shows |

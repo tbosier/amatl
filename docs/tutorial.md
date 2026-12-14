@@ -32,8 +32,9 @@ amatl preview paper.md
 ```
 
 Open the address it prints (`http://127.0.0.1:4317/`). Each time you save
-the document or a file it uses, the page rebuilds and keeps your scroll
-position. Preview watches the document's folder and three levels of
+the document, or a data, image or bibliography file next to it (`.md`,
+`.bib`, `.csv`, `.tsv`, `.json`, `.yaml`, `.png`, `.jpg`, `.svg` and the
+like), the page rebuilds and keeps your scroll position. Preview watches the document's folder and three levels of
 folders below it, up to 5,000 entries, and skips hidden folders, `out`,
 `target` and `node_modules`. If you make a mistake,
 the page shows the problem and where it is instead of the document.
@@ -51,8 +52,9 @@ $$ {#eq:bayes}
 Equation [@eq:bayes] is Bayes' rule. Section [@sec:results] shows the data.
 ```
 
-`[@eq:bayes]` prints as "Equation (1)" and links to it. Amatl drops the
-word you typed before it, so you never get "Equation Equation (1)". The same works for
+`[@eq:bayes]` prints as "Equation (1)" and links to it. When you type the
+word yourself, as here, Amatl prints only the number, so you never get
+"Equation Equation (1)". The same works for
 sections (`{#sec:...}`), figures (`{#fig:...}`), tables (`{#tbl:...}`) and
 theorems (`{#thm:...}`). Renumbering is automatic.
 

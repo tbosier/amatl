@@ -215,10 +215,15 @@ the block. The other text inside is the caption.
 | `y-min`, `y-max` | fix the axis; a y axis that does not start at zero says so |
 | `highlight` | series or categories to draw in color while the rest go gray |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
-| `values` | `true` or `false`: label each bar with its value. Unset, bars are labeled when there are few of them |
+| `values` | `true` or `false`: label bars with their values. A label is left off where it does not fit, and stacked bars and bars with intervals are never labeled. Unset, bars are labeled when there are few of them |
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
 | `height` | `short`, `tall` or `square` |
 | `alt` | a text description; one is written for you if you leave it out |
+
+A line joins the rows that have values, in the order they appear in the
+file, and an empty or `NA` cell breaks it. A series with no empty cells is
+sorted by x first. A series with empty cells is drawn in file order, and
+its values must already run in x order, since sorting would move the gaps.
 
 Use `dot` with `low` and `high` for estimates with intervals. A bar implies
 a precise quantity, so do not use bars for estimates.
@@ -294,9 +299,12 @@ notes, which show in the web deck's notes panel and in PowerPoint's notes.
 
 ### Appendix
 
-Put appendices inside an `appendix` block at the top level. Its top-level
-headings are lettered A, B and so on, and figures, tables and equations
-inside take the letter. Refer to an appendix heading with an `app:` label.
+Put appendices inside an `appendix` block at the top level, at the end of
+the document: anything after the block is numbered as appendix too. Its
+top-level headings are lettered A, B and so on. With `numbering: section`,
+figures, tables and equations inside take the letter (Figure A.1);
+otherwise they continue the document's count. Refer to an appendix heading
+with an `app:` label.
 
 ```markdown
 :::: appendix

@@ -113,7 +113,11 @@
     let t = null;
     try { t = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null; } catch (_) { t = null; }
     const k = t ? slides.indexOf(t.closest(".slide")) : -1;
-    return k >= 0 ? [k, steps(slides[k]).length] : null;
+    if (k < 0) return null;
+    // A target inside an animation frame: show that frame.
+    const fr = t.closest(".frame"), fig = fr && fr.closest("figure.anim"), p = fig && players.get(fig);
+    if (p) p.show([...fig.querySelectorAll(":scope > .stage > .frame")].indexOf(fr));
+    return [k, steps(slides[k]).length];
   };
 
   function render(enter) {

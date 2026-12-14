@@ -177,6 +177,7 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
             format!("the data has no column `{name}`{hint}")
         })
     };
+    grid.check_names()?;
     if grid.rows.is_empty() {
         return Err("the data has no rows".into());
     }
@@ -224,6 +225,12 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
             XKind::Number
         }
         ChartType::Line if all_date => XKind::Date,
+        // One bad date among good ones would turn a time axis into evenly
+        // spaced labels without a word, so it is an error instead.
+        ChartType::Line if xs.iter().any(|s| date(s).is_some()) => {
+            let bad = xs.iter().position(|s| date(s).is_none()).unwrap_or(0);
+            return Err(format!("row {} of `{}` is \"{}\", which is not a date (the other rows are dates, written YYYY-MM-DD or YYYY-MM)", bad + 1, spec.x, xs[bad]));
+        }
         ChartType::Line if all_num => XKind::Number,
         ChartType::Line => XKind::Category,
     };
@@ -311,8 +318,10 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         }
     } else if spec.ty == ChartType::Line {
         for s in &mut series {
-            // Rows out of order are sorted, but a gap has no x to sort by,
-            // and sorting would join the line across it.
+            // A line joins neighboring rows that have values, in file order,
+            // and an empty cell breaks it. Rows out of order are sorted, but
+            // only when nothing is empty: sorting would move a gap away from
+            // the rows around it.
             let mut known: Vec<Pt> = s.pts.iter().flatten().copied().collect();
             if known.windows(2).any(|w| w[1].x < w[0].x) {
                 if s.pts.iter().any(Option::is_none) {
@@ -333,13 +342,19 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     if spec.stack && (spec.ty != ChartType::Bar || spec.horizontal) {
         return Err("stack=true works only with vertical bar charts".into());
     }
+    if spec.stack && (spec.low.is_some() || spec.high.is_some()) {
+        // An interval belongs to one series' value, not to its place in a
+        // stack, so stacked bars cannot show one honestly.
+        return Err("stacked bars cannot show intervals; drop low= and high=, or unstack the bars".into());
+    }
     if spec.stack && series.iter().any(|s| s.pts.iter().flatten().any(|p| p.y < 0.0)) {
         return Err("negative values cannot be stacked".into());
     }
     if spec.stack {
         let rows = series.iter().map(|s| s.pts.len()).max().unwrap_or(0);
         let top = (0..rows).map(|c| series.iter().filter_map(|s| s.pts.get(c).copied().flatten()).map(|p| p.y).sum::<f64>()).fold(0.0, f64::max);
-        if spec.y_max.is_some_and(|v| v < top) {
+        // A small tolerance, so 0.1 + 0.2 fits under y-max=0.3.
+        if spec.y_max.is_some_and(|v| v < top - 1e-9 * top.abs().max(1.0)) {
             return Err(format!("y-max would cut off the stacked bars, which reach {}", fmt(top)));
         }
     }
@@ -414,12 +429,12 @@ fn tick_label(v: f64, step: f64, compact: bool) -> String {
     // As many decimals as the step needs: a step of 0.25 prints 0.25, not 0.2.
     // The scaled step must be a whole number of at least 1: a step of 1e-7
     // is not "0" at zero decimals.
-    let dec = (0..=12)
+    let dec = (0..=20)
         .find(|k| {
             let s = step * 10f64.powi(*k);
             s.round() >= 1.0 && (s - s.round()).abs() < 1e-6 * s
         })
-        .unwrap_or(12) as usize;
+        .unwrap_or(20) as usize;
     trim(&format!("{:.*}", dec, v.abs()), v < 0.0, false)
 }
 
@@ -953,7 +968,7 @@ impl Chart {
                         .tip(t);
                     if p.lo < p.hi {
                         s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1);
-                    } else if spec.values.unwrap_or(groups <= 3.0) {
+                    } else if spec.values.unwrap_or(groups <= 3.0 && self.cats.len() as f64 * groups <= 24.0) {
                         let l = fmt(p.y);
                         let (tx, an) =
                             if p.y < 0.0 { (b - size * 0.4, Anchor::End) } else { (b + size * 0.4, Anchor::Start) };
@@ -1113,6 +1128,12 @@ mod tests {
         assert!(date("2024-02-29").is_some());
         assert!(date("2025-04-31").is_none());
         assert_eq!(date("2025-03-01").unwrap() - date("2025-02-28").unwrap(), 1.0);
+        let mut spec = ChartSpec::new(ChartType::Line);
+        spec.x = "d".into();
+        spec.y = vec!["v".into()];
+        let e = build(spec.clone(), grid("d,v\n2025-02-27,1\n2025-02-30,2\n2025-03-03,3\n")).unwrap_err();
+        assert!(e.contains("row 2") && e.contains("not a date"), "{e}");
+        assert_eq!(build(spec, grid("d,v\n2025-02-27,1\n2025-03-03,3\n")).unwrap().kind, XKind::Date);
     }
 
     #[test]
@@ -1122,7 +1143,13 @@ mod tests {
         spec.y = vec!["y".into()];
         let e = build(spec.clone(), grid("x,y\n3,1\n1,NA\n2,2\n")).unwrap_err();
         assert!(e.contains("not in order"), "{e}");
-        assert!(build(spec.clone(), grid("x,y\n3,1\n1,3\n2,2\n")).is_ok());
+        // File order with gaps is kept as written: the line runs 1 to 3,
+        // then breaks.
+        let c = build(spec.clone(), grid("x,y\n1,10\n3,30\n2,NA\n")).unwrap();
+        assert_eq!(runs(&c.series[0].pts).len(), 1);
+        let c = build(spec.clone(), grid("x,y\n3,1\n1,3\n2,2\n")).unwrap();
+        let xs: Vec<f64> = c.series[0].pts.iter().flatten().map(|p| p.x).collect();
+        assert_eq!(xs, [1.0, 2.0, 3.0]);
         let mut dot = ChartSpec::new(ChartType::Dot);
         dot.x = "g".into();
         dot.y = vec!["y".into()];
@@ -1163,6 +1190,7 @@ mod tests {
         assert_eq!(tick_label(2000.0, 500.0, false), "2,000");
         assert_eq!(tick_label(0.2, 0.2, false), "0.2");
         assert_eq!(tick_label(3e-7, 1e-7, false), "0.0000003");
+        assert_ne!(tick_label(2e-13, 2e-13, false), tick_label(4e-13, 2e-13, false));
     }
 
     #[test]
@@ -1193,6 +1221,22 @@ mod tests {
     }
 
     #[test]
+    fn stacks_refuse_intervals_and_round_sums_fit() {
+        let mut spec = ChartSpec::new(ChartType::Bar);
+        spec.stack = true;
+        spec.y_max = Some(0.3);
+        assert!(build(spec.clone(), grid("g,a,b\nx,0.1,0.2\n")).is_ok());
+        spec.y_max = Some(0.29);
+        assert!(build(spec.clone(), grid("g,a,b\nx,0.1,0.2\n")).is_err());
+        spec.y_max = None;
+        spec.y = vec!["v".into()];
+        spec.low = Some("lo".into());
+        spec.high = Some("hi".into());
+        let e = build(spec, grid("g,v,lo,hi\nx,2,1,10\n")).unwrap_err();
+        assert!(e.contains("intervals"), "{e}");
+    }
+
+    #[test]
     fn values_option_is_obeyed_both_ways() {
         let labels = |horizontal: bool, values: Option<bool>, csv: &str| {
             let mut spec = ChartSpec::new(ChartType::Bar);
@@ -1202,6 +1246,8 @@ mod tests {
             c.draw(480.0, None, 10.0).items.iter().filter(|it| it.key.starts_with("val:")).count()
         };
         let one = "g,v\na,1\nb,2\n";
+        let many: String = std::iter::once("g,v".to_string()).chain((0..40).map(|i| format!("c{i},{i}"))).collect::<Vec<_>>().join("\n") + "\n";
+        assert_eq!(labels(true, None, &many), 0, "default, forty horizontal bars");
         let four = "g,p,q,r,s\na,1,2,3,4\nb,2,3,4,5\n";
         for h in [false, true] {
             assert_eq!(labels(h, None, one), 2, "default, one series, horizontal={h}");

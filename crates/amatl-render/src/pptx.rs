@@ -98,7 +98,7 @@ struct Deck<'a> {
     warnings: Vec<Diagnostic>,
     /// Blocks inside callouts and theorems that a text box cannot hold,
     /// by slide, so the build can say what PowerPoint leaves out.
-    lost: RefCell<Vec<(usize, &'static str)>>,
+    lost: RefCell<Vec<(&'static str, usize, String)>>,
     slide_ix: std::cell::Cell<usize>,
     first_slide: usize,
     fns: RefCell<Vec<usize>>,
@@ -344,15 +344,23 @@ impl<'a> Deck<'a> {
                 }
                 BlockKind::Notes(_) | BlockKind::AppendixStart | BlockKind::PageBreak | BlockKind::Rule => {}
                 _ => {
-                    let what = match &b.kind {
-                        BlockKind::Visual { .. } => Some("a chart or diagram"),
-                        BlockKind::Animation { .. } => Some("an animation"),
-                        BlockKind::Table { .. } => Some("a table"),
-                        BlockKind::Image { .. } | BlockKind::Figure { .. } => Some("an image"),
-                        _ => None,
-                    };
-                    if let Some(w) = what {
-                        self.lost.borrow_mut().push((self.slide_ix.get(), w));
+                    // Only the text inside survives; name everything else,
+                    // however deep it sits.
+                    let mut what = vec![];
+                    walk(std::slice::from_ref(b), &mut |x| {
+                        let w = match &x.kind {
+                            BlockKind::Visual { .. } => "a chart or diagram",
+                            BlockKind::Animation { .. } => "an animation",
+                            BlockKind::Table { .. } => "a table",
+                            BlockKind::Image { .. } | BlockKind::Figure { .. } => "an image",
+                            _ => return,
+                        };
+                        if !what.contains(&w) {
+                            what.push(w);
+                        }
+                    });
+                    for w in what {
+                        self.lost.borrow_mut().push(("N403", self.slide_ix.get(), format!("{w} inside a callout, theorem, quote or list is left out of the PowerPoint file")));
                     }
                     let t = plain_block(b);
                     if !t.trim().is_empty() {
@@ -529,7 +537,10 @@ impl<'a> Deck<'a> {
                     AssetFormat::Jpeg => (asset.bytes.to_vec(), "jpeg", None),
                     AssetFormat::Svg => match crate::pdf::svg_png(&asset.bytes, iw) {
                         Ok((png, _, _)) => (png, "png", Some(asset.bytes.to_vec())),
-                        Err(_) => (vec![], "png", Some(asset.bytes.to_vec())),
+                        Err(e) => {
+                            self.lost.borrow_mut().push(("N404", self.slide_ix.get(), format!("an SVG image could not be drawn and is left out of the PowerPoint file ({e})")));
+                            (vec![], "png", Some(asset.bytes.to_vec()))
+                        }
                     },
                 };
                 l.items.push(Item { x: x + (w - iw) / 2.0, y: l.y, w: iw, h: ih, body: Body::Pic { bytes, ext, svg, alt: alt.clone() }, step: l.step });
@@ -839,6 +850,7 @@ impl<'a> Deck<'a> {
             }
         }
         let c = self.ctx();
+        let title_bottom = title_box.as_ref().map_or(0.0, |t| t.2 + t.4);
         if let Some((mut ps, x, y, tw, th, ph)) = title_box {
             self.links(&mut s, &mut ps);
             let id = s.id();
@@ -872,7 +884,8 @@ impl<'a> Deck<'a> {
             let id = s.id();
             s.xml += &c.text_box(&TextBox { id, name: "Footnotes".into(), descr: String::new(), x: MX, y: self.sh - BOTTOM - h, w, h, paras: &ps, fill: None, inset: (0.0, 0.0, 0.0, 0.0), anchor: "b", wrap: true, ph: None });
         }
-        let bottom = l.items.iter().map(|i| i.y + i.h).fold(0.0, f64::max);
+        // The title counts too: a long one can run past the bottom alone.
+        let bottom = l.items.iter().map(|i| i.y + i.h).fold(title_bottom, f64::max);
         let overflow = bottom > limit + 2.0;
         let items = std::mem::take(&mut l.items);
         for it in items {
@@ -1073,11 +1086,9 @@ impl<'a> Deck<'a> {
         let first = self.first_slide;
         let mut lost = self.lost.take();
         lost.dedup();
-        for (si, w) in lost {
-            self.warnings.push(
-                Diagnostic::warning("N403", format!("slide {}: {w} inside a callout or theorem is left out of the PowerPoint file", si + first))
-                    .help("put it at the top level of the slide to keep it"),
-            );
+        for (code, si, m) in lost {
+            let d = Diagnostic::warning(code, format!("slide {}: {m}", si + first));
+            self.warnings.push(if code == "N403" { d.help("put it at the top level of the slide to keep it") } else { d });
         }
         Ok((bytes, self.warnings))
     }

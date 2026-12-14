@@ -61,7 +61,7 @@ mod tests {
         out
     }
 
-    const DECK: &str = "---\nkind: deck\ntitle: Talk <x>\nauthor: Ada\n---\n\n# One $x^2$\n\nSee [the site](https://example.com) and [bad](javascript:alert(1)).\n\n$$\na = b + c\n$$ {#eq:a}\n\n::: reveal\nLater\n:::\n\n::: notes\nSay hi.\n:::\n\n---\n\n# Two\n\n:::: animation {transition=morph}\n::: frame\n$\\key{a}{x}$\n:::\n::: frame\n$\\key{a}{x} + 1$\n:::\n::::\n\n---\n\n# Three\n\n| a | b |\n|---|--:|\n| x | 1 |\n";
+    const DECK: &str = "---\nkind: deck\ntitle: Talk <x>\nauthor: Ada\n---\n\n# One $x^2$\n\nSee [the site](https://example.com) and [bad](javascript:alert(1)).\n\n$$\na = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\n$$ {#eq:a}\n\n::: reveal\nLater\n:::\n\n::: notes\nSay hi.\n:::\n\n---\n\n# Two\n\n:::: animation {transition=morph}\n::: frame\n$\\key{a}{x}$\n:::\n::: frame\n$\\key{a}{x} + 1$\n:::\n::::\n\n---\n\n# Three\n\n| a | b |\n|---|--:|\n| x | 1 |\n";
 
     #[test]
     fn pptx_package() {
@@ -79,6 +79,7 @@ mod tests {
         let fallbacks: Vec<&str> = s2.split("<mc:Fallback>").skip(1).map(|f| &f[..f.find("</mc:Fallback>").unwrap()]).collect();
         assert!(fallbacks.iter().all(|f| f.starts_with("<p:sp>") && !f.contains("<p:pic>")), "{fallbacks:?}");
         assert!(fallbacks.iter().any(|f| f.contains("<a:blipFill>")), "the equation fallback is a shape filled with its picture");
+        assert!(s2.contains("<m:m>"), "the deck must exercise the matrix writer");
         assert!(!s2.contains("mcJc"));
         assert!(s2.contains("<m:oMathPara"));
         assert!(s2.contains("<p:timing>") && s2.contains("presetClass=\"entr\""), "reveal must animate");
@@ -92,6 +93,18 @@ mod tests {
         assert!(!f["ppt/slides/slide3.xml"].contains("<p:transition"), "first frame does not");
         assert!(f["ppt/slides/slide5.xml"].contains("<a:tbl>"));
         assert!(f["[Content_Types].xml"].contains("/ppt/notesSlides/notesSlide2.xml"));
+    }
+
+    /// A slide reference prints the number in that slide's footer.
+    #[test]
+    fn slide_references_match_the_footer() {
+        let d = doc("---\nkind: deck\ntitle: T\n---\n\n# Intro\n\nSee [@slide:end].\n\n---\n\n# Middle\n\nM.\n\n---\n\n# End {#slide:end}\n\nE.\n");
+        let h = crate::html::render(&d);
+        assert!(h.contains("href=\"#slide:end\">Slide 4</a>"), "reference text");
+        let at = h.find("id=\"slide:end\"").unwrap();
+        let foot = &h[at..][..h[at..].find("</section>").unwrap()];
+        assert!(foot.contains("<span>4</span></p>"), "footer of the target slide");
+        assert!(crate::pdf::source(&d).0.contains("Slide 4"), "PDF reference text");
     }
 
     #[test]

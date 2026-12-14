@@ -21,4 +21,6 @@ several widths so phones get a narrower one, and a narrower chart can get
 fewer ticks than the PDF's. Shapes
 can carry keys, which is how Morph and the web animation know which line
 or node is which across frames. Text width is measured with the bundled
-fonts, so labels that fit at one size fit at that size everywhere.
+fonts, so labels that fit at one size fit at that size in the PDF and the
+web page, which carry those fonts. PowerPoint uses them only where they
+are installed, and a substitute font can run wider.

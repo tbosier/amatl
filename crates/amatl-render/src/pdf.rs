@@ -274,7 +274,7 @@ struct T<'a> {
 }
 
 /// Returns the source, its files, and the number of slides.
-fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize) {
+pub(crate) fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize) {
     let theme = theme::get(&doc.meta.theme);
     let pal = theme.palette(&doc.meta.ink);
     let deck = doc.meta.kind == Kind::Deck;

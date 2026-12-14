@@ -62,6 +62,8 @@ pub fn serve(file: &Path, port: u16, theme: Option<String>) -> Result<ExitCode, 
         std::io::ErrorKind::PermissionDenied => format!("this system does not allow listening on 127.0.0.1:{port} ({e}); `amatl build` still works"),
         _ => format!("cannot listen on 127.0.0.1:{port}: {e}"),
     })?;
+    // With --port 0 the system picks the port; the host check needs the real one.
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     eprintln!("previewing {} at http://127.0.0.1:{port}/ (Ctrl-C to stop)", file.display());
     {
         let state = state.clone();
@@ -108,7 +110,7 @@ fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str, port: u16) -> std
     // Read the headers, keeping Host. A page on another site can point its
     // own name at 127.0.0.1 (DNS rebinding); its requests carry that name,
     // so only local names are answered.
-    let mut host = String::new();
+    let mut hosts = vec![];
     loop {
         let mut h = String::new();
         if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
@@ -116,11 +118,12 @@ fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str, port: u16) -> std
         }
         if let Some((k, v)) = h.split_once(':') {
             if k.eq_ignore_ascii_case("host") {
-                host = v.trim().to_ascii_lowercase();
+                hosts.push(v.trim().to_ascii_lowercase());
             }
         }
     }
-    if !local_host(&host, port) {
+    // HTTP/1.1 requires exactly one Host field; anything else is refused.
+    if hosts.len() != 1 || !local_host(&hosts[0], port) {
         return s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
@@ -142,7 +145,7 @@ fn handle(mut s: TcpStream, state: &Mutex<State>, shell: &str, port: u16) -> std
 
 /// True for the names this machine uses for itself, on the preview's port.
 fn local_host(host: &str, port: u16) -> bool {
-    ["127.0.0.1", "localhost", "[::1]"].iter().any(|n| host == format!("{n}:{port}"))
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|n| host == format!("{n}:{port}") || (port == 80 && host == *n))
 }
 
 #[cfg(test)]
@@ -154,5 +157,7 @@ mod tests {
         assert!(!super::local_host("evil.example:4317", 4317));
         assert!(!super::local_host("127.0.0.1:80", 4317));
         assert!(!super::local_host("", 4317));
+        assert!(super::local_host("localhost", 80));
+        assert!(!super::local_host("localhost", 4317));
     }
 }

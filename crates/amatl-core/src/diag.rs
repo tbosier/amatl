@@ -88,8 +88,10 @@ fn floor_boundary(s: &str, mut i: usize) -> usize {
 #[derive(Debug, Default)]
 pub struct Diags {
     list: RefCell<Vec<Diagnostic>>,
-    /// Warnings past the cap, counted so the report can say so.
+    /// Diagnostics past the cap, counted so the report can say so.
     dropped: std::cell::Cell<usize>,
+    /// True when one of the dropped ones was an error.
+    dropped_error: std::cell::Cell<bool>,
     /// True once any error was pushed, kept or not.
     errored: std::cell::Cell<bool>,
 }
@@ -111,6 +113,9 @@ impl Diags {
             l.push(d);
         } else {
             self.dropped.set(self.dropped.get() + 1);
+            if error {
+                self.dropped_error.set(true);
+            }
         }
     }
     pub fn has_errors(&self) -> bool {
@@ -120,10 +125,11 @@ impl Diags {
         let mut v = std::mem::take(&mut *self.list.borrow_mut());
         v.sort_by_key(|d| d.span.as_ref().map_or(usize::MAX, |s| s.start));
         let n = self.dropped.replace(0);
+        let dropped_error = self.dropped_error.replace(false);
+        self.errored.set(false);
         if n > 0 {
-            let sev = if self.errored.get() && !v.iter().any(|d| d.severity == Severity::Error) { "error" } else { "warning" };
             let msg = format!("{n} more problems are not shown");
-            v.push(if sev == "error" { Diagnostic::error("N199", msg) } else { Diagnostic::warning("N199", msg) });
+            v.push(if dropped_error { Diagnostic::error("N199", msg) } else { Diagnostic::warning("N199", msg) });
         }
         v
     }
@@ -202,5 +208,19 @@ mod cap {
         let v = d.take();
         assert!(v.iter().any(|x| x.code == "N104"));
         assert!(v.iter().any(|x| x.code == "N199" && x.message.starts_with("300 more")));
+        // Taking starts over: the next build is judged on its own.
+        assert!(!d.has_errors());
+        d.push(Diagnostic::warning("N900", "w"));
+        assert!(!d.has_errors() && d.take().len() == 1);
+    }
+
+    #[test]
+    fn a_dropped_error_is_reported_as_an_error() {
+        let d = Diags::default();
+        for _ in 0..=MAX_ERRORS {
+            d.push(Diagnostic::error("N104", "e"));
+        }
+        let v = d.take();
+        assert!(v.iter().any(|x| x.code == "N199" && x.severity == Severity::Error));
     }
 }

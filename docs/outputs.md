@@ -9,16 +9,16 @@ labels and references agree across all of them.
 | Feature | PDF | Web page | PowerPoint (decks) |
 |---|---|---|---|
 | Text, lists, links | yes | yes | yes, as editable text |
-| Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math and math in tables as text with italic letters and raised or lowered scripts |
+| Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math, and equations inside callouts and theorems, as Office Math with a text fallback; math in tables as text with italic letters and raised or lowered scripts |
 | Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
-| Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table or image inside one is left out, with warning N403 |
+| Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table, image or animation inside one (or inside a quote or list) is left out, with warning N403 |
 | Tables | yes | yes | native tables |
 | Charts and diagrams | vector | inline SVG, with the numbers in a "Data" disclosure | native shapes you can recolor and move |
-| Images (PNG, JPEG, SVG) | yes | yes, embedded | yes; SVG keeps a PNG copy for older viewers |
+| Images (PNG, JPEG, SVG) | yes | yes, embedded | yes; SVG keeps a PNG copy for older viewers (an SVG that cannot be drawn is left out, with warning N404) |
 | An image inside a sentence | its alt text | the image | its alt text |
 | Footnotes | page foot | end of page; on slides, the slide foot | slide foot |
 | Citations and bibliography | yes | yes | yes |
-| Animation | every frame, small and labeled (or the last, with `print=final`) | step, play and pause; arrow keys step frames on slides | one slide per frame, joined by Morph for `morph` and by a fade otherwise; a keyed part of an equation moves with the whole equation |
+| Animation | every frame, small and labeled (or the last, with `print=final`) | step, play and pause; arrow keys step frames on slides | one slide per frame, joined by Morph for `morph`, a cut for `none` and a fade otherwise; a keyed part of an equation moves with the whole equation |
 | Reveal | content shows | appears on the next arrow key, space or swipe | click-to-appear builds |
 | Speaker notes | left out | notes panel (`N` key) | PowerPoint speaker notes |
 | Table of contents | yes | yes | no |

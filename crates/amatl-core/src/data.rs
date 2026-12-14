@@ -26,6 +26,21 @@ pub struct Grid {
 pub const MAX_CELLS: usize = 200_000;
 
 impl Grid {
+    /// Every column needs its own name, or a chart could plot one column
+    /// twice and drop another.
+    pub fn check_names(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.cols {
+            if c.is_empty() {
+                return Err("a column has no name; give each column a name in the header row".into());
+            }
+            if !seen.insert(c.as_str()) {
+                return Err(format!("the column name `{c}` appears twice; give each column its own name"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn from_csv(bytes: &[u8]) -> Result<Grid, String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_string())?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -33,9 +48,6 @@ impl Grid {
         let cols: Vec<String> = r.headers().map_err(|e| e.to_string())?.iter().map(str::to_string).collect();
         if cols.is_empty() || cols.iter().all(String::is_empty) {
             return Err("the file has no header row".into());
-        }
-        if let Some(d) = cols.iter().enumerate().find(|(i, c)| !c.is_empty() && cols[..*i].contains(c)) {
-            return Err(format!("the column name `{}` appears twice; give each column its own name", d.1));
         }
         let mut rows = vec![];
         for rec in r.records() {
@@ -95,7 +107,10 @@ pub fn number(s: &str) -> Option<f64> {
     // A comma is only a thousands separator: 1,250 is a number, but 1,25
     // (a decimal comma) is not, rather than silently becoming 125.
     let t = if t.contains(',') {
-        let int = t.split('.').next().unwrap_or("");
+        let (int, frac) = t.split_once('.').unwrap_or((t, ""));
+        if frac.contains(',') {
+            return None;
+        }
         let groups: Vec<&str> = int.split(',').collect();
         let ok = (1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3) && int.chars().all(|c| c.is_ascii_digit() || c == ',');
         if !ok {
@@ -122,12 +137,22 @@ mod tests {
         assert_eq!(number("12,345,678.5"), Some(12345678.5));
         assert_eq!(number("1,25"), None);
         assert_eq!(number("12,34"), None);
+        assert_eq!(number("1.234,56"), None);
+        assert_eq!(number("1,234.5,6"), None);
         assert_eq!(number("−3.5"), Some(-3.5));
         assert_eq!(number("12%"), Some(12.0));
         assert_eq!(number("-$4"), Some(-4.0));
         for t in ["", "abc", "nan", "inf", "=1+1", "-", "1e999"] {
             assert_eq!(number(t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn every_column_needs_its_own_name() {
+        for csv in ["x,a,a\n1,2,3\n", "x,,\n1,10,90\n", "x,\n1,2\n"] {
+            assert!(Grid::from_csv(csv.as_bytes()).unwrap().check_names().is_err(), "{csv:?}");
+        }
+        assert!(Grid::from_csv(b"x,a,b\n1,2,3\n").unwrap().check_names().is_ok());
     }
 
     #[test]
