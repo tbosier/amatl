@@ -10,7 +10,7 @@ labels and references agree across all of them.
 |---|---|---|---|
 | Text, lists, links | yes | yes | yes, as editable text |
 | Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math and math in tables as text with italic letters and raised or lowered scripts |
-| Numbered equations and references | yes | yes, as links | yes |
+| Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
 | Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table or image inside one is left out, with warning N403 |
 | Tables | yes | yes | native tables |
 | Charts and diagrams | vector | inline SVG, with the numbers in a "Data" disclosure | native shapes you can recolor and move |
