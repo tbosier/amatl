@@ -229,25 +229,34 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
     for a in n.attributes() {
         let k = a.name();
         let ns = a.namespace();
+        let xml_ns = ns == Some("http://www.w3.org/XML/1998/namespace");
         let is_href = k == "href" && (ns.is_none() || ns == Some("http://www.w3.org/1999/xlink"));
-        if ns.is_some() && !is_href && ns != Some("http://www.w3.org/XML/1998/namespace") {
+        // Attributes are written by local name, so a namespace may only
+        // carry the names it is known for: xml:space, xml:lang, xlink:href.
+        if (xml_ns && !matches!(k, "space" | "lang")) || (ns.is_some() && !xml_ns && !is_href) {
             continue;
         }
         if !ATTRS.contains(&k) {
             continue;
         }
         let v = a.value();
-        if is_href && !v.starts_with('#') {
+        if k == "href" && !v.trim_start().starts_with('#') {
             continue; // only references inside the file
         }
         let lower = v.to_ascii_lowercase();
-        if lower.contains("url(") && !lower.replace(' ', "").contains("url(#") {
+        // Every url( must point inside the file, not just one of them.
+        let outside_url = lower.match_indices("url(").any(|(i, _)| !lower[i + 4..].trim_start().trim_start_matches(['"', '\'']).starts_with('#'));
+        if outside_url {
             continue;
         }
         if lower.contains("javascript:") || lower.contains("expression(") {
             continue;
         }
-        let k = if k == "space" { "xml:space" } else { k };
+        let k = match (xml_ns, k) {
+            (true, "space") => "xml:space",
+            (true, "lang") => "xml:lang",
+            _ => k,
+        };
         out.push_str(&format!(" {k}=\"{}\"", esc::attr(v)));
     }
     out.push('>');
@@ -265,6 +274,15 @@ fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_outside_references_never_survive() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><defs><linearGradient id="g"/></defs><use xml:href="https://x.example/a.svg#b"/><use xlink:href="#g"/><rect width="5" height="5" fill="url(#g) url(https://x.example/p)"/><rect width="4" height="4" fill="url( 'https://x.example/q')"/><rect width="3" height="3" fill="url(#g)"/></svg>"##;
+        let (out, _, _) = sanitize_svg(std::str::from_utf8(svg).unwrap()).unwrap();
+        assert!(!out.contains("x.example"), "{out}");
+        assert!(out.contains("href=\"#g\""), "{out}");
+        assert!(out.contains("fill=\"url(#g)\""), "{out}");
+    }
 
     #[test]
     fn paths_stay_inside() {

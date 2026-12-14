@@ -404,12 +404,14 @@ impl Ctx<'_> {
     }
 
     /// Display math: editable Office Math, with a picture for other viewers.
+    /// The fallback is a shape filled with the picture, which is what
+    /// PowerPoint itself writes there; the extension does not allow `p:pic`.
     pub fn equation(&self, b: &TextBox, png_rid: &str, fb: (f64, f64, f64, f64)) -> String {
         let descr = if b.descr.is_empty() { String::new() } else { format!(" descr=\"{}\"", attr(&b.descr)) };
         format!(
             "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" Requires=\"a14\">{}</mc:Choice><mc:Fallback>\
-<p:pic><p:nvPicPr><p:cNvPr id=\"{}\" name=\"{}\"{descr}/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{png_rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
-<p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>",
+<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{}\"{descr}/><p:cNvSpPr><a:spLocks noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>\
+<p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:blipFill><a:blip r:embed=\"{png_rid}\"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp></mc:Fallback></mc:AlternateContent>",
             self.sp(b, true),
             b.id,
             attr(&b.name),

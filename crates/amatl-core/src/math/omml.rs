@@ -167,7 +167,7 @@ impl Writer<'_> {
                     let body = |w: &Self, s: &mut String| {
                         let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
                         *s += &format!(
-                            "<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val=\"{cols}\"/><m:mcJc m:val=\"center\"/></m:mcPr></m:mc></m:mcs>{}</m:mPr>",
+                            "<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val=\"{cols}\"/></m:mcPr></m:mc></m:mcs>{}</m:mPr>",
                             w.ctrl()
                         );
                         for r in rows {

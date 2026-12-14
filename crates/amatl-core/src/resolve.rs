@@ -33,7 +33,8 @@ impl Counters {
 
 fn letter(n: usize) -> String {
     let mut s = String::new();
-    let mut n = n;
+    // An appendix that opens with a subsection counts as Appendix A.
+    let mut n = n.max(1);
     loop {
         s.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
         n = (n - 1) / 26;
@@ -247,9 +248,11 @@ enum Piece {
     Cite(Cited),
 }
 
+/// Every part of the group must parse, or none does: a part missing its
+/// `@` makes the whole group an error instead of vanishing.
 fn parse_pending(raw: &str) -> Vec<(Piece, String)> {
     raw.split(';')
-        .filter_map(|part| {
+        .map(|part| {
             let p = part.trim();
             let (suppress, p) = match p.strip_prefix('-') {
                 Some(r) => (true, r.trim_start()),
@@ -268,7 +271,8 @@ fn parse_pending(raw: &str) -> Vec<(Piece, String)> {
                 (Piece::Cite(Cited { key: key.to_string(), locator, suppress_author: suppress }), loc.filter(|l| cite::locator(l).is_none()).unwrap_or("").to_string())
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
@@ -575,6 +579,12 @@ mod tests {
             .collect();
         assert_eq!(nums, vec![None, Some("1".into()), None, Some("2".into())]);
         assert!(texts(&doc).contains("See \u{201c}Notes\u{201d} and Section 1."), "{}", texts(&doc));
+    }
+
+    #[test]
+    fn a_group_part_without_at_is_an_error() {
+        let (_, diags) = compile("# A {#sec:a}\n\nSee [@sec:a; sec:b].\n", &NoFiles);
+        assert!(diags.iter().any(|d| d.code == "N104"), "{diags:?}");
     }
 
     #[test]

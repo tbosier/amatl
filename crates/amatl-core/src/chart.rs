@@ -137,7 +137,9 @@ pub fn date(s: &str) -> Option<f64> {
     let y: i64 = p[0].parse().ok()?;
     let m: i64 = p[1].parse().ok()?;
     let d: i64 = p.get(2).map_or(Ok(1), |d| d.parse()).ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&m) || d < 1 || d > days[(m - 1) as usize] {
         return None;
     }
     let y2 = if m <= 2 { y - 1 } else { y };
@@ -243,14 +245,16 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     let hi = spec.high.as_deref().map(col).transpose()?;
     let pt = |row: usize, c: usize| -> Result<Option<Pt>, String> {
         let Some(y) = num(row, c)? else { return Ok(None) };
-        let l = match lo {
-            Some(l) => num(row, l)?.unwrap_or(y),
-            None => y,
+        // A missing bound is an error: drawing it at the estimate would show
+        // an interval of zero width that the data never claimed.
+        let bound = |c: Option<usize>, which: &str| -> Result<f64, String> {
+            match c {
+                Some(c) => num(row, c)?.ok_or_else(|| format!("row {}: the value is {y} but its {which} bound is empty", row + 1)),
+                None => Ok(y),
+            }
         };
-        let h = match hi {
-            Some(h) => num(row, h)?.unwrap_or(y),
-            None => y,
-        };
+        let l = bound(lo, "low")?;
+        let h = bound(hi, "high")?;
         if l > h || y < l || y > h {
             return Err(format!("row {}: the value {y} is not between low ({l}) and high ({h})", row + 1));
         }
@@ -305,9 +309,13 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         }
     } else if spec.ty == ChartType::Line {
         for s in &mut series {
-            // Keep gaps where they are; sort only the known points.
+            // Rows out of order are sorted, but a gap has no x to sort by,
+            // and sorting would join the line across it.
             let mut known: Vec<Pt> = s.pts.iter().flatten().copied().collect();
             if known.windows(2).any(|w| w[1].x < w[0].x) {
+                if s.pts.iter().any(Option::is_none) {
+                    return Err(format!("`{}` has empty values and its rows are not in order of `{}`; sort the rows so the gaps stay where they are", s.name, spec.x));
+                }
                 known.sort_by(|a, b| a.x.total_cmp(&b.x));
                 s.pts = known.into_iter().map(Some).collect();
             }
@@ -320,8 +328,18 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     if from_zero && (spec.y_min.is_some_and(|v| v > 0.0) || spec.y_max.is_some_and(|v| v < 0.0)) {
         return Err("bars are read by length, so their axis always includes zero; use type=dot instead".into());
     }
+    if spec.stack && (spec.ty != ChartType::Bar || spec.horizontal) {
+        return Err("stack=true works only with vertical bar charts".into());
+    }
     if spec.stack && series.iter().any(|s| s.pts.iter().flatten().any(|p| p.y < 0.0)) {
         return Err("negative values cannot be stacked".into());
+    }
+    if spec.stack {
+        let rows = series.iter().map(|s| s.pts.len()).max().unwrap_or(0);
+        let top = (0..rows).map(|c| series.iter().filter_map(|s| s.pts.get(c).copied().flatten()).map(|p| p.y).sum::<f64>()).fold(0.0, f64::max);
+        if spec.y_max.is_some_and(|v| v < top) {
+            return Err(format!("y-max would cut off the stacked bars, which reach {}", fmt(top)));
+        }
     }
     if let (Some(a), Some(b)) = (spec.y_min, spec.y_max) {
         if a >= b {
@@ -392,10 +410,14 @@ fn tick_label(v: f64, step: f64, compact: bool) -> String {
         return format!("{}{u}", fmt(v / d));
     }
     // As many decimals as the step needs: a step of 0.25 prints 0.25, not 0.2.
-    let dec = (0..=8).find(|k| {
-        let s = step * 10f64.powi(*k);
-        (s - s.round()).abs() < 1e-6 * s.max(1.0)
-    }).unwrap_or(8) as usize;
+    // The scaled step must be a whole number of at least 1: a step of 1e-7
+    // is not "0" at zero decimals.
+    let dec = (0..=12)
+        .find(|k| {
+            let s = step * 10f64.powi(*k);
+            s.round() >= 1.0 && (s - s.round()).abs() < 1e-6 * s
+        })
+        .unwrap_or(12) as usize;
     trim(&format!("{:.*}", dec, v.abs()), v < 0.0, false)
 }
 
@@ -519,7 +541,7 @@ impl Chart {
         let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
         if spec.stack {
             hi = (0..self.cats.len())
-                .map(|c| self.series.iter().filter_map(|x| x.pts[c]).map(|p| p.y).sum::<f64>())
+                .map(|c| self.series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum::<f64>())
                 .fold(0.0, f64::max);
         }
         for (v, _) in &spec.hline {
@@ -1083,6 +1105,32 @@ mod tests {
     }
 
     #[test]
+    fn impossible_dates_are_not_dates() {
+        assert!(date("2025-02-30").is_none());
+        assert!(date("2023-02-29").is_none());
+        assert!(date("2024-02-29").is_some());
+        assert!(date("2025-04-31").is_none());
+        assert_eq!(date("2025-03-01").unwrap() - date("2025-02-28").unwrap(), 1.0);
+    }
+
+    #[test]
+    fn gaps_and_bounds_are_never_invented() {
+        let mut spec = ChartSpec::new(ChartType::Line);
+        spec.x = "x".into();
+        spec.y = vec!["y".into()];
+        let e = build(spec.clone(), grid("x,y\n3,1\n1,NA\n2,2\n")).unwrap_err();
+        assert!(e.contains("not in order"), "{e}");
+        assert!(build(spec.clone(), grid("x,y\n3,1\n1,3\n2,2\n")).is_ok());
+        let mut dot = ChartSpec::new(ChartType::Dot);
+        dot.x = "g".into();
+        dot.y = vec!["y".into()];
+        dot.low = Some("lo".into());
+        dot.high = Some("hi".into());
+        let e = build(dot, grid("g,y,lo,hi\na,1,0,2\nb,1,,2\n")).unwrap_err();
+        assert!(e.contains("low bound is empty"), "{e}");
+    }
+
+    #[test]
     fn no_text_hangs_off_the_chart() {
         let mut spec = ChartSpec::new(ChartType::Line);
         spec.x = "n".into();
@@ -1112,6 +1160,7 @@ mod tests {
         assert_eq!(tick_label(7.5, 2.5, false), "7.5");
         assert_eq!(tick_label(2000.0, 500.0, false), "2,000");
         assert_eq!(tick_label(0.2, 0.2, false), "0.2");
+        assert_eq!(tick_label(3e-7, 1e-7, false), "0.0000003");
     }
 
     #[test]

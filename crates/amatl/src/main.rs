@@ -176,12 +176,21 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
     }
     let dir = match out {
         Some(o) => o.to_path_buf(),
-        None => file.parent().unwrap_or(Path::new(".")).join("out"),
+        None => {
+            let d = file.parent().unwrap_or(Path::new(".")).join("out");
+            // A project could ship `out` as a link to somewhere else; the
+            // default folder is only used when it is a real folder.
+            if std::fs::symlink_metadata(&d).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!("{} is a symbolic link; pass --out to choose where to write", d.display()));
+            }
+            d
+        }
     };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
+    // Render everything first. A failure, or a warning under --strict,
+    // then leaves the previous files untouched instead of a mix of old and new.
     let mut later: Vec<Diagnostic> = vec![];
-    let mut written = vec![];
+    let mut rendered = vec![];
     for f in formats {
         let (ext, bytes) = match f {
             Format::Html => ("html", amatl_render::html::render(&c.doc).into_bytes()),
@@ -196,14 +205,22 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
                 ("pptx", b)
             }
         };
-        let path = dir.join(format!("{stem}.{ext}"));
-        write_atomic(&path, &bytes)?;
-        written.push((path, bytes.len()));
+        rendered.push((dir.join(format!("{stem}.{ext}")), bytes));
     }
     let stop = !later.is_empty() && {
         let only = Compiled { doc: c.doc.clone(), diags: vec![], text: c.text.clone() };
         report(file, &only, &later, strict)
     };
+    if stop {
+        eprintln!("nothing was written");
+        return Ok(ExitCode::from(1));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let mut written = vec![];
+    for (path, bytes) in rendered {
+        write_atomic(&path, &bytes)?;
+        written.push((path, bytes.len()));
+    }
     for (p, n) in &written {
         eprintln!("wrote {} ({})", p.display(), size(*n));
         if p.extension().is_some_and(|e| e == "pptx") && !c.doc.meta.pptx_safe_fonts {
@@ -223,10 +240,28 @@ fn size(n: usize) -> String {
 }
 
 /// Write beside the target, then rename, so a reader never sees half a file.
+/// The temporary file has a name no one else uses and is created fresh, so
+/// a file or link already sitting at that name is never written through,
+/// and two builds at once do not share it. The rename replaces the target's
+/// directory entry; it does not follow a link there.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension(format!("{}.part", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let tmp = path.with_file_name(format!(".{base}.{}-{nanos}-{}.part", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))
+        .and_then(|_| std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display())));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 const PAPER: &str = include_str!("../templates/paper.md");

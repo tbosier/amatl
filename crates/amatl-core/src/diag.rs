@@ -88,21 +88,43 @@ fn floor_boundary(s: &str, mut i: usize) -> usize {
 #[derive(Debug, Default)]
 pub struct Diags {
     list: RefCell<Vec<Diagnostic>>,
+    /// Warnings past the cap, counted so the report can say so.
+    dropped: std::cell::Cell<usize>,
+    /// True once any error was pushed, kept or not.
+    errored: std::cell::Cell<bool>,
 }
+
+/// Warnings beyond this many are counted, not kept. Errors are always kept
+/// up to `MAX_ERRORS`, and an error past that still fails the build.
+const MAX_WARNINGS: usize = 500;
+const MAX_ERRORS: usize = 5000;
 
 impl Diags {
     pub fn push(&self, d: Diagnostic) {
         let mut l = self.list.borrow_mut();
-        if l.len() < 500 {
+        let error = d.severity == Severity::Error;
+        if error {
+            self.errored.set(true);
+        }
+        let kept = l.iter().filter(|x| (x.severity == Severity::Error) == error).count();
+        if kept < if error { MAX_ERRORS } else { MAX_WARNINGS } {
             l.push(d);
+        } else {
+            self.dropped.set(self.dropped.get() + 1);
         }
     }
     pub fn has_errors(&self) -> bool {
-        self.list.borrow().iter().any(|d| d.severity == Severity::Error)
+        self.errored.get()
     }
     pub fn take(&self) -> Vec<Diagnostic> {
         let mut v = std::mem::take(&mut *self.list.borrow_mut());
         v.sort_by_key(|d| d.span.as_ref().map_or(usize::MAX, |s| s.start));
+        let n = self.dropped.replace(0);
+        if n > 0 {
+            let sev = if self.errored.get() && !v.iter().any(|d| d.severity == Severity::Error) { "error" } else { "warning" };
+            let msg = format!("{n} more problems are not shown");
+            v.push(if sev == "error" { Diagnostic::error("N199", msg) } else { Diagnostic::warning("N199", msg) });
+        }
         v
     }
     pub fn snapshot(&self) -> Vec<Diagnostic> {
@@ -162,5 +184,23 @@ mod tests {
     fn suggests_near_misses_only() {
         assert_eq!(suggest("fig:forecats", ["fig:forecast", "fig:loss"]), Some("fig:forecast"));
         assert_eq!(suggest("zzzz", ["fig:forecast"]), None);
+    }
+}
+
+#[cfg(test)]
+mod cap {
+    use super::*;
+
+    #[test]
+    fn an_error_after_many_warnings_is_kept() {
+        let d = Diags::default();
+        for _ in 0..800 {
+            d.push(Diagnostic::warning("N900", "w"));
+        }
+        d.push(Diagnostic::error("N104", "no label"));
+        assert!(d.has_errors());
+        let v = d.take();
+        assert!(v.iter().any(|x| x.code == "N104"));
+        assert!(v.iter().any(|x| x.code == "N199" && x.message.starts_with("300 more")));
     }
 }

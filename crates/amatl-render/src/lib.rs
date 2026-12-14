@@ -76,6 +76,10 @@ mod tests {
         let s2 = &f["ppt/slides/slide2.xml"];
         assert!(s2.contains("<p:ph type=\"title\"/>"));
         assert!(s2.contains("<a14:m>") && s2.contains("<mc:Fallback>"), "equation needs Office Math and a fallback");
+        let fallbacks: Vec<&str> = s2.split("<mc:Fallback>").skip(1).map(|f| &f[..f.find("</mc:Fallback>").unwrap()]).collect();
+        assert!(fallbacks.iter().all(|f| f.starts_with("<p:sp>") && !f.contains("<p:pic>")), "{fallbacks:?}");
+        assert!(fallbacks.iter().any(|f| f.contains("<a:blipFill>")), "the equation fallback is a shape filled with its picture");
+        assert!(!s2.contains("mcJc"));
         assert!(s2.contains("<m:oMathPara"));
         assert!(s2.contains("<p:timing>") && s2.contains("presetClass=\"entr\""), "reveal must animate");
         assert!(!s2.contains("javascript"));

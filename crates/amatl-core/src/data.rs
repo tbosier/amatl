@@ -34,6 +34,9 @@ impl Grid {
         if cols.is_empty() || cols.iter().all(String::is_empty) {
             return Err("the file has no header row".into());
         }
+        if let Some(d) = cols.iter().enumerate().find(|(i, c)| !c.is_empty() && cols[..*i].contains(c)) {
+            return Err(format!("the column name `{}` appears twice; give each column its own name", d.1));
+        }
         let mut rows = vec![];
         for rec in r.records() {
             let rec = rec.map_err(|e| e.to_string())?;
@@ -88,7 +91,20 @@ pub fn number(s: &str) -> Option<f64> {
         Some(r) => (true, r),
         None => (false, t),
     };
-    let t = t.trim_start_matches(['$', '€', '£']).replace(',', "");
+    let t = t.trim_start_matches(['$', '€', '£']);
+    // A comma is only a thousands separator: 1,250 is a number, but 1,25
+    // (a decimal comma) is not, rather than silently becoming 125.
+    let t = if t.contains(',') {
+        let int = t.split('.').next().unwrap_or("");
+        let groups: Vec<&str> = int.split(',').collect();
+        let ok = (1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3) && int.chars().all(|c| c.is_ascii_digit() || c == ',');
+        if !ok {
+            return None;
+        }
+        t.replace(',', "")
+    } else {
+        t.to_string()
+    };
     if t.is_empty() || !t.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
         return None;
     }
@@ -103,6 +119,9 @@ mod tests {
     #[test]
     fn numbers() {
         assert_eq!(number("1,200"), Some(1200.0));
+        assert_eq!(number("12,345,678.5"), Some(12345678.5));
+        assert_eq!(number("1,25"), None);
+        assert_eq!(number("12,34"), None);
         assert_eq!(number("−3.5"), Some(-3.5));
         assert_eq!(number("12%"), Some(12.0));
         assert_eq!(number("-$4"), Some(-4.0));
