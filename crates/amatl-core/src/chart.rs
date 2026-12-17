@@ -481,7 +481,16 @@ impl Chart {
         if names.len() > 1 && s.ty != ChartType::Heatmap {
             d += &format!(" for {}", names.join(", "));
         }
+        if s.stack {
+            let top = self.totals().fold(0.0, f64::max);
+            return d + &format!(". Stacked totals reach {}.", fmt(top));
+        }
         d + &format!(". Values run from {} to {}.", fmt(lo), fmt(hi))
+    }
+
+    /// The height of each stacked bar.
+    fn totals(&self) -> impl Iterator<Item = f64> + '_ {
+        (0..self.cats.len()).map(|c| self.series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum())
     }
 
     fn lit(&self, i: usize) -> bool {
@@ -573,9 +582,7 @@ impl Chart {
         let mut lo = pts().map(|p| p.lo).fold(f64::MAX, f64::min);
         let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
         if spec.stack {
-            hi = (0..self.cats.len())
-                .map(|c| self.series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum::<f64>())
-                .fold(0.0, f64::max);
+            hi = self.totals().fold(0.0, f64::max);
         }
         for (v, _) in &spec.hline {
             lo = lo.min(*v);
@@ -1274,6 +1281,14 @@ mod tests {
         spec.high = Some("hi".into());
         let e = build(spec, grid("g,v,lo,hi\nx,2,1,10\n")).unwrap_err();
         assert!(e.contains("intervals"), "{e}");
+    }
+
+    #[test]
+    fn a_stacked_chart_describes_its_totals() {
+        let mut spec = ChartSpec::new(ChartType::Bar);
+        spec.stack = true;
+        let c = build(spec, grid("g,a,b\nx,1,2\ny,4,5\n")).unwrap();
+        assert!(c.describe().contains("reach 9"), "{}", c.describe());
     }
 
     #[test]
