@@ -80,7 +80,20 @@ The prefixes are `sec`, `app`, `fig`, `tbl`, `eq`, `thm`, `lem`, `prop`,
 `cor`, `def`, `ex`, `rem` and `slide`. A label that does not exist is an
 error that points at the reference.
 
-Write references inside brackets. A bare `@fig:trend` prints as typed, and
+To point at a part of something, put it after a comma. The words print
+after the number, as you typed them:
+
+| You write | You get |
+|---|---|
+| `[@thm:key, (2)]` | Theorem 1 (2) |
+| `[@thm:key, part (b)]` | Theorem 1 part (b) |
+| `[@fig:trend, left; @tbl:costs]` | Figure 2 left and Table 1 |
+
+They are plain text: math, emphasis, semicolons and square brackets there
+are errors.
+
+Write references inside brackets of their own. A bare `@fig:trend`, or one
+with words in front of it as in `[see @fig:trend]`, prints as typed, and
 `amatl check` warns about it.
 
 Headings are numbered by default. Put `{-}` or `{.unnumbered}` after a

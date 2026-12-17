@@ -687,7 +687,7 @@ impl<'a> Parser<'a> {
         let found = placed(&events, &marks);
         if found.iter().all(|f| *f) {
             let held: Vec<(usize, Held)> = marks.into_iter().zip(held).collect();
-            out.extend(MdBuilder { p: self, src: &s, origin: &origin, held: &held, events: &events, i: 0 }.blocks(None));
+            out.extend(MdBuilder { p: self, src: &s, origin: &origin, held: &held, events: &events, i: 0, in_ref: false }.blocks(None));
             return;
         }
         // One on a marker's line goes back to being text. Any other becomes a
@@ -754,7 +754,7 @@ impl<'a> Parser<'a> {
 
     fn md_mapped(&mut self, s: &str, origin: &Origin) -> Vec<Block> {
         let events = md_events(s);
-        MdBuilder { p: self, src: s, origin, held: &[], events: &events, i: 0 }.blocks(None)
+        MdBuilder { p: self, src: s, origin, held: &[], events: &events, i: 0, in_ref: false }.blocks(None)
     }
 
     fn fence(&mut self, r: &Raw, depth: usize) -> Option<Block> {
@@ -1525,6 +1525,8 @@ struct MdBuilder<'p, 'a, 'e> {
     held: &'e [(usize, Held)],
     events: &'e [(Event<'e>, std::ops::Range<usize>)],
     i: usize,
+    /// Inside a `[@...]` group, whose text is not printed as typed.
+    in_ref: bool,
 }
 
 impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
@@ -1534,7 +1536,7 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
 
     /// The same source with a cursor on other events.
     fn sub<'s>(&'s mut self, events: &'s [(Event<'s>, std::ops::Range<usize>)], i: usize) -> MdBuilder<'s, 'a, 's> {
-        MdBuilder { p: self.p, src: self.src, origin: self.origin, held: self.held, events, i }
+        MdBuilder { p: self.p, src: self.src, origin: self.origin, held: self.held, events, i, in_ref: self.in_ref }
     }
 
     /// Display math at the cursor, if that is what is there. A label may
@@ -1807,19 +1809,19 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
     /// it to work, but here only `[@fig:x]` is a reference, and the bare
     /// form would print as typed.
     fn bare_refs(&mut self, range: &std::ops::Range<usize>) {
+        if self.in_ref {
+            return;
+        }
         let raw = &self.src[range.clone()];
         let mut from = 0;
         while let Some(k) = raw[from..].find('@') {
             let at = from + k;
             from = at + 1;
             let head = &self.src[..range.start + at];
-            let before = head.chars().next_back();
-            if before.is_some_and(|c| !(c.is_whitespace() || c == '(')) {
-                continue;
-            }
-            // Inside `[...]` on this line it is already a reference group.
-            let line = &head[head.rfind('\n').map_or(0, |n| n + 1)..];
-            if line.rfind('[').is_some_and(|o| line.rfind(']').is_none_or(|c| c < o)) {
+            // `[see @fig:x]` is not a group: one starts with its @ or with -@.
+            let bracket = head.strip_suffix('[').filter(|h| !h.ends_with('\\'));
+            let head = bracket.unwrap_or(head);
+            if head.chars().next_back().is_some_and(|c| !(c.is_whitespace() || c == '(')) {
                 continue;
             }
             let rest = &raw[at + 1..];
@@ -1836,7 +1838,12 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
             if label.is_empty() {
                 continue;
             }
-            let d = Diagnostic::warning("N123", format!("`@{key}` is printed as typed")).at(self.span(&r)).help(format!("put it in brackets to make a reference: [@{key}]"));
+            let d = if bracket.is_some() {
+                Diagnostic::error("N104", format!("`[@{key}` does not start a reference here")).help("a reference has no brackets inside it and no link address after it")
+            } else {
+                Diagnostic::warning("N123", format!("`@{key}` is printed as typed")).help(format!("a reference needs brackets of its own: [@{key}]"))
+            };
+            let d = d.at(self.span(&r));
             self.p.diags.push(d);
         }
     }
@@ -1906,7 +1913,10 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
             Event::Start(Tag::Strong) => vec![Inline::Strong(self.inlines(TagEnd::Strong))],
             Event::Start(Tag::Strikethrough) => vec![Inline::Strike(self.inlines(TagEnd::Strikethrough))],
             Event::Start(Tag::Link { dest_url, .. }) => {
+                let outer = self.in_ref;
+                self.in_ref |= dest_url.starts_with("amatl-ref:");
                 let body = self.inlines(TagEnd::Link);
+                self.in_ref = outer;
                 if let Some(raw) = dest_url.strip_prefix("amatl-ref:") {
                     if let Some(label) = raw.strip_prefix('^') {
                         return vec![Inline::Footnote { label: label.to_string(), number: 0 }];

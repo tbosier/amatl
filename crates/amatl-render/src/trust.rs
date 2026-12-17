@@ -233,3 +233,32 @@ fn list_math_survives_hostile_input() {
     }
     assert_eq!(crate::html::render(&compile(&many, &[]).0).matches("class=\"eq\"").count(), 2000);
 }
+
+#[test]
+fn words_after_a_reference_print_in_every_output() {
+    let t = "---\nkind: deck\n---\n\n# S\n\n::: theorem {#thm:a}\nT\n:::\n\n::: lemma {#lem:b title=\"From [@thm:a, (9)]\"}\nL\n:::\n\nA [@thm:a, (2)]; B [@thm:a, part (b)]; C Lemma [@lem:b, (1)--(3)]; D [@thm:a, left; @lem:b; @thm:a,\nthe end].\n";
+    let doc = clean(t, &[]);
+    let want = ["(From Theorem 1 (9))", "A Theorem 1 (2); B Theorem 1 part (b); C Lemma 2 (1)–(3); D Theorem 1 left, Lemma 2 and Theorem 1 the end."];
+    let pdf = crate::pdf::source(&doc).0.replace('\\', "");
+    let (bytes, _) = crate::pptx::pptx(&doc).unwrap();
+    let slide = unzip(&bytes)["ppt/slides/slide1.xml"].clone();
+    let strip = |s: &str, open: &str| s.split(open).map(|p| p.split_once(['>', ']']).map_or(p, |x| x.1)).collect::<String>();
+    let slide = strip(&slide, "<");
+    for w in want {
+        assert!(page_text(&doc).contains(w), "{}", page_text(&doc));
+        assert!(slide.contains(w), "{slide}");
+    }
+    for w in ["[Theorem 1] (2);", "[Theorem 1] part (b);", "[2] (1)–(3);", "[Theorem 1] left, ", "[Theorem 1] the end."] {
+        assert!(pdf.contains(w), "{w}: {pdf}");
+    }
+}
+
+#[test]
+fn references_that_cannot_print_in_full_are_errors() {
+    for bad in ["[@thm:a,]", "[@thm:a, $n$]", "[@thm:a, *x*]", "[@thm:a, (1; 2)]", "[-@thm:a]", "[@thm:a, [2]]", "[@thm:a, (2)](http://x.example)"] {
+        let (_, diags) = compile(&format!("::: theorem {{#thm:a}}\nT\n:::\n\nSee {bad}.\n"), &[]);
+        assert!(diags.iter().any(|d| d.code == "N104" && d.severity == amatl_core::Severity::Error), "{bad}: {diags:?}");
+    }
+    let (_, diags) = compile("::: theorem {#thm:a}\nT\n:::\n\nSo [see @thm:a].\n", &[]);
+    assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["N123"]);
+}

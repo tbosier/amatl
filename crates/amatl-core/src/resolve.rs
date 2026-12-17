@@ -259,15 +259,31 @@ fn footnotes(doc: &mut Document, diags: &Diags) {
 
 #[derive(Debug)]
 enum Piece {
-    Ref(String),
+    /// A label, and what follows its number, such as `(2)`.
+    Ref(String, String),
     Cite(Cited),
+}
+
+/// The words after the comma in `[@thm:a, part (b)]`, ready to print, or what
+/// is wrong with them.
+fn suffix(loc: Option<&str>) -> Result<String, &'static str> {
+    let Some(loc) = loc else { return Ok(String::new()) };
+    if loc.is_empty() {
+        return Err("there is nothing after the comma");
+    }
+    if loc.contains(['$', '*', '_', '`', '\\', '<', '@']) {
+        return Err("the words after the label must be plain text");
+    }
+    // The dashes and apostrophes ordinary text gets.
+    let t = loc.split_whitespace().collect::<Vec<_>>().join(" ");
+    Ok(format!(" {}", t.replace("---", "\u{2014}").replace("--", "\u{2013}").replace('\'', "\u{2019}")))
 }
 
 /// Every part of the group must parse, or none does: a later part missing
 /// its `@` makes the whole group an error instead of vanishing. (A bracket
 /// whose first part has no `@` is not read as a reference at all; it stays
 /// as the text it is.)
-fn parse_pending(raw: &str) -> Vec<(Piece, String)> {
+fn parse_pending(raw: &str) -> Result<Vec<(Piece, String)>, &'static str> {
     raw.split(';')
         .map(|part| {
             let p = part.trim();
@@ -275,21 +291,23 @@ fn parse_pending(raw: &str) -> Vec<(Piece, String)> {
                 Some(r) => (true, r.trim_start()),
                 None => (false, p),
             };
-            let p = p.strip_prefix('@')?;
+            let p = p.strip_prefix('@').ok_or("every part needs a label or key that starts with @")?;
             let (key, loc) = match p.split_once(',') {
                 Some((k, l)) => (k.trim(), Some(l.trim())),
                 None => (p.trim(), None),
             };
             let is_ref = key.split_once(':').is_some_and(|(pre, _)| PREFIXES.contains(&pre));
-            Some(if is_ref {
-                (Piece::Ref(key.to_string()), loc.unwrap_or("").to_string())
+            Ok(if is_ref {
+                if suppress {
+                    return Err("the minus sign is for citations; to print only the number, write the word yourself, as in Figure [@fig:name]");
+                }
+                (Piece::Ref(key.to_string(), suffix(loc)?), String::new())
             } else {
                 let locator = loc.and_then(cite::locator);
                 (Piece::Cite(Cited { key: key.to_string(), locator, suppress_author: suppress }), loc.filter(|l| cite::locator(l).is_none()).unwrap_or("").to_string())
             })
         })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default()
+        .collect()
 }
 
 fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
@@ -332,13 +350,19 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     each_run(doc, &mut |run| {
         walk_inlines_mut(run, &mut |i| {
             let Inline::Pending { raw, span } = i else { return };
-            let pieces = parse_pending(raw);
-            if pieces.is_empty() {
-                diags.push(Diagnostic::error("N104", format!("`[{raw}]` is not a reference")).at(span.clone()).help("write [@fig:name] for a cross-reference or [@key] for a citation"));
-                *i = Inline::Text(format!("[{raw}]"));
-                return;
-            }
-            let refs = pieces.iter().filter(|p| matches!(p.0, Piece::Ref(_))).count();
+            let pieces = match parse_pending(raw) {
+                Ok(p) => p,
+                Err(why) => {
+                    diags.push(
+                        Diagnostic::error("N104", format!("`[{raw}]` is not a reference: {why}"))
+                            .at(span.clone())
+                            .help("write [@fig:name] or [@thm:name, (2)] for a cross-reference and [@key] for a citation"),
+                    );
+                    *i = Inline::Text(format!("[{raw}]"));
+                    return;
+                }
+            };
+            let refs = pieces.iter().filter(|p| matches!(p.0, Piece::Ref(..))).count();
             if refs > 0 && refs < pieces.len() {
                 diags.push(Diagnostic::error("N104", "cross-references and citations go in separate brackets").at(span.clone()));
                 *i = Inline::Text(format!("[{raw}]"));
@@ -347,7 +371,7 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
             if refs > 0 {
                 let mut out: Vec<Inline> = vec![];
                 for (k, (p, _)) in pieces.iter().enumerate() {
-                    let Piece::Ref(target) = p else { continue };
+                    let Piece::Ref(target, after) = p else { continue };
                     if k > 0 {
                         out.push(Inline::Text(if k + 1 == pieces.len() { " and ".into() } else { ", ".into() }));
                     }
@@ -364,6 +388,9 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
                             diags.push(d);
                             out.push(Inline::Text(format!("??{target}")));
                         }
+                    }
+                    if !after.is_empty() {
+                        out.push(Inline::Text(after.clone()));
                     }
                 }
                 *i = if out.len() == 1 { out.pop().unwrap() } else { Inline::Span(out) };
