@@ -563,7 +563,7 @@ impl<'a> Parser<'a> {
             "figure" => &["src", "alt", "width", "caption"],
             "table" => &["src"],
             "chart" => &[
-                "type", "data", "x", "y", "series", "low", "high", "title", "x-label", "y-label", "y-min", "y-max", "highlight",
+                "type", "data", "x", "y", "series", "low", "high", "title", "x-label", "y-label", "x-min", "x-max", "y-min", "y-max", "highlight",
                 "horizontal", "stack", "hline", "vline", "unit", "values", "height", "alt", "caption",
             ],
             "diagram" => &["direction", "highlight", "caption", "alt", "title"],
@@ -929,6 +929,8 @@ impl<'a> Parser<'a> {
         spec.y_label = attrs.get("y-label").unwrap_or("").to_string();
         spec.unit = attrs.get("unit").unwrap_or("").to_string();
         spec.alt = attrs.get("alt").unwrap_or("").to_string();
+        spec.x_min = num(self, "x-min");
+        spec.x_max = num(self, "x-max");
         spec.y_min = num(self, "y-min");
         spec.y_max = num(self, "y-max");
         spec.highlight = list("highlight");

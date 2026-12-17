@@ -213,6 +213,7 @@ the block. The other text inside is the caption.
 | `low`, `high` | columns for an interval around each point (always set both) |
 | `title`, `x-label`, `y-label`, `unit` | labels |
 | `y-min`, `y-max` | fix the axis; a y axis that does not start at zero says so |
+| `x-min`, `x-max` | fix the x axis of a line or scatter chart of numbers. Give every frame of an animation the same range and the scale holds still |
 | `highlight` | series or categories to draw in color while the rest go gray |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
 | `values` | `true` or `false`: label bars with their values. A label is left off where it does not fit, and stacked bars and bars with intervals are never labeled. Unset, bars are labeled when there are few of them |

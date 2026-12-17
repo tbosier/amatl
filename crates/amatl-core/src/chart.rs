@@ -52,6 +52,8 @@ pub struct ChartSpec {
     pub title: String,
     pub x_label: String,
     pub y_label: String,
+    pub x_min: Option<f64>,
+    pub x_max: Option<f64>,
     pub y_min: Option<f64>,
     pub y_max: Option<f64>,
     pub highlight: Vec<String>,
@@ -80,6 +82,8 @@ impl ChartSpec {
             title: String::new(),
             x_label: String::new(),
             y_label: String::new(),
+            x_min: None,
+            x_max: None,
             y_min: None,
             y_max: None,
             highlight: vec![],
@@ -369,6 +373,18 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     if spec.y_min.is_some_and(|v| v > lo_all) || (!spec.stack && spec.y_max.is_some_and(|v| v < hi_all)) {
         return Err(format!("the y range would hide data, which runs from {} to {}", fmt(lo_all), fmt(hi_all)));
     }
+    if spec.x_min.is_some() || spec.x_max.is_some() {
+        if kind != XKind::Number || !matches!(spec.ty, ChartType::Line | ChartType::Scatter) {
+            return Err("x-min and x-max need a line or scatter chart with numbers on the x axis".into());
+        }
+        if matches!((spec.x_min, spec.x_max), (Some(a), Some(b)) if a >= b) {
+            return Err("x-min must be below x-max".into());
+        }
+        let (a, b) = all().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        if spec.x_min.is_some_and(|v| v > a) || spec.x_max.is_some_and(|v| v < b) {
+            return Err(format!("the x range would hide data, which runs from {} to {}", fmt(a), fmt(b)));
+        }
+    }
     for h in &spec.highlight {
         if !series.iter().any(|s| s.name == *h) && !cats.contains(h) {
             return Err(format!("highlight=\"{h}\" matches no series or category"));
@@ -638,6 +654,8 @@ impl Chart {
                     a = t[0];
                     b = *t.last().unwrap();
                 }
+                a = spec.x_min.unwrap_or(a);
+                b = spec.x_max.unwrap_or(b);
                 if b <= a {
                     b = a + 1.0;
                 }
@@ -1211,6 +1229,28 @@ mod tests {
         let mut s = ChartSpec::new(ChartType::Line);
         s.y_max = Some(5.0);
         assert!(build(s, grid("x,y\n1,10\n2,12\n")).unwrap_err().contains("hide"));
+    }
+
+    #[test]
+    fn a_fixed_x_range_keeps_the_scale_and_the_data() {
+        let spec = |a, b| {
+            let mut s = ChartSpec::new(ChartType::Scatter);
+            (s.x_min, s.x_max) = (a, b);
+            s
+        };
+        // The same point lands in the same place whatever else is plotted.
+        let place = |csv: &str| {
+            let mut s = spec(Some(0.0), Some(8.0));
+            (s.y_min, s.y_max) = (Some(0.0), Some(8.0));
+            let c = build(s, grid(csv)).unwrap();
+            let svg = c.draw(400.0, None, 10.0).svg(&Palette::light(&ink("texotli").unwrap()), false, "a");
+            let at = svg.find("<circle").expect("a dot");
+            svg[at..at + 40].to_string()
+        };
+        assert_eq!(place("x,y\n1,1\n2,2\n"), place("x,y\n1,1\n7,7\n"));
+        assert!(build(spec(None, Some(5.0)), grid("x,y\n1,1\n7,7\n")).unwrap_err().contains("hide"));
+        assert!(build(spec(Some(8.0), Some(2.0)), grid("x,y\n1,1\n")).unwrap_err().contains("below"));
+        assert!(build(spec(Some(0.0), None), grid("x,y\na,1\nb,7\n")).is_err());
     }
 
     #[test]

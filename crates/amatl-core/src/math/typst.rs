@@ -1,7 +1,7 @@
 //! Typst math output. Every symbol is escaped, so no author text is ever read
 //! as Typst code.
 
-use super::symbols::Class;
+use super::symbols::{Class, SYMBOLS};
 use super::{FracStyle, Limits, Math, MatrixKind, Node};
 
 /// Body of a Typst equation, without the dollar signs.
@@ -96,7 +96,11 @@ fn node(n: &Node, s: &mut String, top: bool) {
                 let body = syms(text);
                 // Authors typing a bar next to a letter mean an ordinary symbol.
                 let ordinary_mark = *class == Class::Ord && text.chars().all(|c| c.is_ascii_punctuation() && !"()[]{}".contains(c));
-                if text == "|" || text == "‖" || ordinary_mark {
+                // A relation or operator the parser made ordinary, such as
+                // the arrow in {\uparrow}x, has to say so or Typst spaces it
+                // by its usual class.
+                let demoted = *class == Class::Ord && SYMBOLS.iter().any(|(_, t, c)| t == text && matches!(c, Class::Rel | Class::Bin));
+                if text == "|" || text == "‖" || ordinary_mark || demoted {
                     s.push_str(&format!(" class(\"normal\", {body}) "));
                 } else if text == ":" && *class == Class::Punct {
                     s.push_str(&format!(" class(\"punctuation\", {body}) "));
@@ -263,6 +267,14 @@ mod tests {
     }
 
     use crate::math::parse;
+
+    #[test]
+    fn a_braced_arrow_is_a_prefix_not_a_relation() {
+        let t = super::write(&parse(r"F = {\uparrow} f[U]").unwrap());
+        assert!(t.contains("class(\"normal\", ↑)"), "{t}");
+        let t = super::write(&parse(r"a \uparrow b").unwrap());
+        assert!(!t.contains("class("), "{t}");
+    }
 
     #[test]
     fn author_text_is_never_code() {
