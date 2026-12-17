@@ -400,5 +400,9 @@ error[N112]: block `warning` is never closed
    = end it with a line of exactly 3 colons.
 ```
 
-`amatl check` exits with 1 when there are errors. `amatl build --strict`
-treats warnings as errors too.
+`amatl check` makes every default output in memory and writes none of them,
+so it reports the same problems a build would, including slides that
+overflow and things PowerPoint cannot hold. It exits with 1 when there are
+errors. With `--strict`, `check` and `build` both treat warnings as errors,
+and a document that passes one passes the other. A build with `--to` makes
+only the formats you name, so it can report less.

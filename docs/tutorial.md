@@ -90,8 +90,8 @@ amatl check paper.md
 amatl build paper.md --out out
 ```
 
-`check` reports every problem with its line and a suggested fix, and
-writes nothing. `build` writes `out/paper.pdf` and `out/paper.html`. The
+`check` reports every problem a build would, with a suggested fix and
+usually the line, and writes nothing. `build` writes `out/paper.pdf` and `out/paper.html`. The
 HTML file is self-contained: email it, put it on a USB stick, open it on a
 plane.
 
