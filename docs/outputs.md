@@ -10,6 +10,7 @@ labels and references agree across all of them.
 |---|---|---|---|
 | Text, lists, links | yes | yes | yes, as editable text |
 | Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math, and equations inside callouts, theorems and lists, as Office Math with a text fallback (an equation that opens a list item is set at the left, after the number); math in tables as text with italic letters and raised or lowered scripts |
+| Labeled arrows and inference rules | yes | yes | yes, as Office Math; in a table, or in the text fallback of inline math, a rule is one line of text such as (A; B)/C |
 | Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
 | Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table, image or animation inside one (or inside a quote or list) is left out, with warning N403 |
 | Tables | yes | yes | native tables |
@@ -19,6 +20,7 @@ labels and references agree across all of them.
 | Footnotes | page foot | end of page; on slides, the slide foot | slide foot |
 | Citations and bibliography | yes | yes | yes |
 | Animation | every frame, small and labeled (or the last, with `print=final`) | step, play and pause; arrow keys step frames on slides | one slide per frame, joined by Morph for `morph`, a cut for `none` and a fade otherwise; a keyed part of an equation moves with the whole equation |
+| Chart with `frame=` | as an animation; every frame on the same scales | as an animation; with `morph`, lines change shape point by point and the Data table follows the frame | as an animation; matching marks have the same name on every slide, which is how Morph pairs them. How PowerPoint reshapes a line has not been checked |
 | Reveal | content shows | appears on the next arrow key, space or swipe | click-to-appear builds |
 | Speaker notes | left out | notes panel (`N` key), left out with `notes: false` | PowerPoint speaker notes, left out with `notes: false` |
 | Table of contents | yes | yes | no |

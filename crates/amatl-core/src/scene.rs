@@ -120,6 +120,9 @@ pub struct Item {
     pub tip: String,
     /// Text that belongs inside this shape, so native exports stay one object.
     pub group: usize,
+    /// For a chart line in an animation, which data point each corner of the
+    /// path is. Empty when the corners match by position.
+    pub corners: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +146,7 @@ impl Scene {
             key: String::new(),
             tip: String::new(),
             group: 0,
+            corners: vec![],
         });
         self.items.last_mut().unwrap()
     }
@@ -268,6 +272,10 @@ impl Scene {
             let mut a = String::new();
             if css && !it.key.is_empty() {
                 a += &format!(" data-key=\"{}\"", esc::attr(&it.key));
+            }
+            if css && !it.corners.is_empty() {
+                let ids: Vec<String> = it.corners.iter().map(u32::to_string).collect();
+                a += &format!(" data-corners=\"{}\"", ids.join(" "));
             }
             let fill = col(it.fill);
             let paint = |a: &mut String| {

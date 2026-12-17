@@ -122,10 +122,10 @@ fn pointed<'a>(t: &'a str, diags: &[Diagnostic]) -> Vec<(&'static str, &'a str)>
 
 #[test]
 fn quoted_options_keep_their_backslashes() {
-    let t = "::: theorem {title=\"é \\\"On\\\" $\\alpha$ and $\\begin{pmatrix} 1 \\\\\\\\ 2 \\end{pmatrix}$ and $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n\n::: note {title=\"1. C:\\dir, 50\\% and \\\\\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"At $\\beta$\" alt=\"a\\b \\\\ \\\"c\\\"\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n";
+    let t = "::: theorem {title=\"é \\\"On\\\" $\\alpha$ and $\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}$ and $5\\% + x_{\\alpha}$\"}\nT\n:::\n\n::: note {title=\"1. C:\\dir, 50\\% and \\ end\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"At $\\beta$\" alt=\"a\\b \\\\ \\\"c\\\"\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n";
     let doc = clean(t, &[]);
     let p = page_text(&doc);
-    for want in ["é “On” ", "α", "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}", "1. C:\\dir, 50% and \\", "β", "a\\b \\ \"c\""] {
+    for want in ["é “On” ", "α", "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}", "1. C:\\dir, 50% and \\ end", "β", "a\\b \\\\ \"c\""] {
         assert!(p.contains(want), "{want}: {p}");
     }
     assert!(!p.contains("alpha$") && !p.contains(" alpha"), "{p}");
@@ -303,8 +303,8 @@ fn review_cases_stay_fixed() {
         let (_, diags) = compile(t, &[]);
         assert_eq!(pointed(t, &diags), [("N126", "::: notes")], "{t}");
     }
-    // `\\` in a quoted value is one backslash, in math too.
-    let doc = clean("::: theorem {title=\"Rate $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n", &[]);
+    // In a quoted value TeX reads as anywhere else.
+    let doc = clean("::: theorem {title=\"Rate $5\\% + x_{\\alpha}$\"}\nT\n:::\n", &[]);
     let h = crate::html::render(&doc);
     assert!(h.contains("<mo>%</mo>") || h.contains(">%<"), "{h}");
     assert!(h.contains("\u{3b1}"));
@@ -333,4 +333,13 @@ fn review_cases_stay_fixed() {
     let (_, diags) = compile(t, &[]);
     assert_eq!(pointed(t, &diags), [("N125", "title: $x^2$")]);
     clean("---\ntitle: Good # $x^2$\n---\n\nA\n", &[]);
+}
+
+/// `\\` was once the way to keep a backslash in quotes. Now it is a TeX row
+/// break, and where it cannot be one the author hears about it.
+#[test]
+fn doubled_backslashes_from_before_are_called_out() {
+    let t = "::: theorem {title=\"Rate $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n\n::: note {title=\"$\\inferrule{A \\\\ B}{C}$\"}\nN\n:::\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags).into_iter().filter(|d| d.0 == "N127").collect::<Vec<_>>(), [("N127", "\\\\%"), ("N127", "\\\\alpha")], "{diags:?}");
 }

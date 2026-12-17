@@ -11,7 +11,7 @@ pub struct MathError {
 }
 
 const MAX_DEPTH: usize = 48;
-const MAX_LEN: usize = 16 * 1024;
+pub(super) const MAX_LEN: usize = 16 * 1024;
 
 pub fn parse(tex: &str) -> Result<Math, MathError> {
     if tex.len() > MAX_LEN {
@@ -29,7 +29,7 @@ pub fn parse(tex: &str) -> Result<Math, MathError> {
             _ => format!("unexpected `{c}` in formula"),
         }));
     }
-    Ok(Math { tex: tex.trim().to_string(), node })
+    Ok(Math { tex: trim(tex).to_string(), node })
 }
 
 struct Parser<'a> {
@@ -248,11 +248,18 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `{group}` or a single token.
+    /// `{group}` or a single token. As in TeX, a lone symbol here is ordinary:
+    /// `s^\frown` has no space around the sign.
     fn arg(&mut self) -> R<Node> {
+        self.raw_arg().map(lone_is_ordinary)
+    }
+
+    /// An argument that keeps the class of a lone symbol, for the base of
+    /// `\overset`, which stays a relation if it was one.
+    fn raw_arg(&mut self) -> R<Node> {
         self.ws();
         match self.peek() {
-            Some('{') => self.group(),
+            Some('{') => self.raw_group(),
             Some('}') | Some('&') | None => Err(self.err_here("expected something here, such as `{x}`".into())),
             Some(c) if c.is_ascii_digit() => {
                 self.bump();
@@ -263,6 +270,12 @@ impl<'a> Parser<'a> {
     }
 
     fn group(&mut self) -> R<Node> {
+        // As in TeX, a lone symbol in braces is ordinary: `100{,}000` has no
+        // space after the comma.
+        self.raw_group().map(lone_is_ordinary)
+    }
+
+    fn raw_group(&mut self) -> R<Node> {
         let at = self.pos;
         self.bump();
         let n = self.row(false)?;
@@ -270,19 +283,46 @@ impl<'a> Parser<'a> {
             return Err(self.err(at..at + 1, "this `{` is never closed"));
         }
         self.bump();
-        // As in TeX, a lone symbol in braces is ordinary: `100{,}000` has no
-        // space after the comma.
-        let mut n = n;
-        let lone = match &mut n {
-            Node::Row(v) if v.len() == 1 => v.first_mut(),
-            other => Some(other),
-        };
-        if let Some(Node::Sym { class, .. }) = lone {
-            if matches!(class, Class::Punct | Class::Bin | Class::Rel) {
-                *class = Class::Ord;
+        Ok(n)
+    }
+
+    /// The text of `[...]`, if one is next, and where it starts.
+    fn option(&mut self) -> R<Option<Range<usize>>> {
+        self.ws();
+        if self.peek() != Some('[') {
+            return Ok(None);
+        }
+        self.bump();
+        let start = self.pos;
+        let mut level = 0;
+        while let Some(c) = self.bump() {
+            match c {
+                '\\' => {
+                    self.bump();
+                }
+                '%' => {
+                    while self.bump().is_some_and(|c| c != '\n') {}
+                }
+                '{' => level += 1,
+                '}' => level -= 1,
+                ']' if level <= 0 => return Ok(Some(start..self.pos - 1)),
+                _ => {}
             }
         }
-        Ok(n)
+        Err(self.err(start - 1..start, "this `[` is never closed"))
+    }
+
+    /// Math from a part of the formula, such as the text of an option.
+    fn part(&self, r: Range<usize>, what: &str) -> R<Node> {
+        let mut p = Parser { s: &self.s[r.clone()], pos: 0, depth: self.depth + 1, variant: self.variant };
+        let node = p.row(false).map_err(|mut e| {
+            e.span = e.span.start + r.start..e.span.end + r.start;
+            e
+        })?;
+        if p.pos < p.s.len() {
+            return Err(self.err(r, format!("could not read {what}")));
+        }
+        Ok(node)
     }
 
     /// Raw text inside braces.
@@ -519,26 +559,9 @@ impl<'a> Parser<'a> {
                 Node::Fence { open: "(".into(), close: ")".into(), body: Box::new(f) }
             }
             "sqrt" => {
-                self.ws();
-                let index = if self.peek() == Some('[') {
-                    self.bump();
-                    let start = self.pos;
-                    let Some(n) = self.s[start..].find(']') else {
-                        return Err(self.err(start - 1..start, "this `[` is never closed"));
-                    };
-                    let inner = &self.s[start..start + n];
-                    let mut p = Parser { s: inner, pos: 0, depth: self.depth + 1, variant: self.variant };
-                    let node = p.row(false).map_err(|mut e| {
-                        e.span = e.span.start + start..e.span.end + start;
-                        e
-                    })?;
-                    if p.pos < inner.len() {
-                        return Err(self.err(start..start + n, "could not read the root index"));
-                    }
-                    self.pos = start + n + 1;
-                    Some(Box::new(node))
-                } else {
-                    None
+                let index = match self.option()? {
+                    Some(r) => Some(Box::new(self.part(r, "the root index")?)),
+                    None => None,
                 };
                 Node::Root { index, body: Box::new(self.arg()?) }
             }
@@ -620,12 +643,32 @@ impl<'a> Parser<'a> {
             }
             "overset" | "stackrel" => {
                 let over = Some(Box::new(self.arg()?));
-                Node::Stack { base: Box::new(self.arg()?), over, under: None }
+                Node::Stack { base: Box::new(self.raw_arg()?), over, under: None }
             }
             "underset" => {
                 let under = Some(Box::new(self.arg()?));
-                Node::Stack { base: Box::new(self.arg()?), over: None, under }
+                Node::Stack { base: Box::new(self.raw_arg()?), over: None, under }
             }
+            "xrightarrow" | "xleftarrow" | "xleftrightarrow" | "xRightarrow" | "xLeftarrow" | "xLeftrightarrow"
+            | "xhookrightarrow" | "xhookleftarrow" | "xmapsto" => {
+                let under = match self.option()? {
+                    Some(r) => Some(Box::new(self.part(r, "the label under the arrow")?)).filter(|n| !is_empty(n)),
+                    None => None,
+                };
+                let over = Some(Box::new(self.arg()?)).filter(|n| !is_empty(n));
+                Node::Arrow { ch: symbols::symbol(&cmd[1..]).unwrap().0, over, under }
+            }
+            "mathrel" => classed(Class::Rel, self.arg()?),
+            "mathbin" => classed(Class::Bin, self.arg()?),
+            "mathop" => classed(Class::Op, self.arg()?),
+            "mathord" => classed(Class::Ord, self.arg()?),
+            "mathopen" => classed(Class::Open, self.arg()?),
+            "mathclose" => classed(Class::Close, self.arg()?),
+            "mathpunct" => classed(Class::Punct, self.arg()?),
+            // Common in pasted macros. Both matter only outside math.
+            "ensuremath" => self.raw_arg()?,
+            "xspace" => Node::Row(vec![]),
+            "inferrule" => self.inferrule()?,
             "substack" => {
                 self.ws();
                 if self.peek() != Some('{') {
@@ -663,17 +706,14 @@ impl<'a> Parser<'a> {
                 match n {
                     Node::Sym { text, class, upright } => {
                         let t = match text.as_str() {
-                            "=" => "≠",
-                            "∈" => "∉",
-                            "⊂" => "⊄",
-                            "⊆" => "⊈",
-                            "≡" => "≢",
-                            "≤" => "≰",
-                            "≥" => "≱",
-                            "∼" => "≁",
-                            "∣" => "∤",
-                            "∥" => "∦",
-                            _ => return Err(self.err(at..self.pos, "`\\not` does not support this symbol")),
+                            t => match symbols::negated(t) {
+                                Some(n) => n,
+                                None => return Err(MathError {
+                                    message: format!("there is no crossed-out form of `{t}`"),
+                                    span: at..self.pos,
+                                    help: Some("write \\neg and parentheses instead, as in \\neg(a \\mathrel{R} b)".into()),
+                                }),
+                            },
                         };
                         Node::Sym { text: t.into(), class, upright }
                     }
@@ -703,18 +743,100 @@ impl<'a> Parser<'a> {
                     .chain(symbols::FUNCS.iter().map(|f| f.0))
                     .chain(symbols::STRUCTURE.iter().copied());
                 let help = match other {
-                    "newcommand" | "def" | "renewcommand" | "input" | "include" | "write" | "usepackage" => {
+                    "newcommand" | "renewcommand" | "providecommand" | "def" | "let" | "DeclareMathOperator" => {
+                        Some("define commands in the front matter, under macros:".to_string())
+                    }
+                    "input" | "include" | "write" | "usepackage" => {
                         Some("Amatl typesets math and does not run TeX commands".to_string())
                     }
                     _ => suggest(other, names).map(|s| format!("did you mean \\{s}?")),
                 };
+                let mut message = format!("{UNSUPPORTED}\\{other}`");
+                let mut help = help;
+                if let Some((_, near)) = symbols::NO_GLYPH.iter().find(|g| g.0 == other) {
+                    message += ": the math font has no such sign";
+                    help = Some(match *near {
+                        "" => "build it from other signs under macros: in the front matter".into(),
+                        n => format!("the nearest sign is {n}"),
+                    });
+                }
                 return Err(MathError {
-                    message: format!("unsupported math command `\\{other}`"),
+                    message,
                     span: at..self.pos,
                     help,
                 });
             }
         })
+    }
+
+    /// `\inferrule[label]{A \\ B}{C}`, from the mathpartir package.
+    fn inferrule(&mut self) -> R<Node> {
+        let star = self.s[self.pos..].starts_with('*');
+        if star {
+            self.bump();
+        }
+        let mut left = false;
+        let label = match self.option()? {
+            None => None,
+            Some(mut r) => {
+                if star {
+                    let t = &self.s[r.clone()];
+                    let Some(side) = ["left=", "right="].into_iter().find(|k| t.trim_start().starts_with(k)) else {
+                        return Err(MathError {
+                            message: "`\\inferrule*` takes left= or right=".into(),
+                            span: r,
+                            help: Some("for example \\inferrule*[left=Cut]{A \\\\ B}{C}".into()),
+                        });
+                    };
+                    left = side == "left=";
+                    r.start += t.len() - t.trim_start().len() + side.len();
+                }
+                // A plain name is text. Anything with a command is math.
+                let t = self.s[r.clone()].trim();
+                Some(Box::new(if t.contains(['\\', '_', '^', '{']) {
+                    label_math(self.part(r, "the rule's label")?)
+                } else {
+                    Node::Text(t.to_string())
+                }))
+            }
+        };
+        self.ws();
+        let open = self.pos;
+        if self.peek() != Some('{') {
+            return Err(self.err_here("expected the premises, as in `\\inferrule{A \\\\ B}{C}`".into()));
+        }
+        self.bump();
+        let mut premises = vec![];
+        let mut gap = None;
+        loop {
+            let n = self.row(false)?;
+            let blank = is_empty(&n);
+            if let (false, Some(span)) = (blank, gap.take()) {
+                return Err(MathError {
+                    message: "an empty premise".into(),
+                    span,
+                    help: Some("put one \\\\ between premises".into()),
+                });
+            }
+            if !blank {
+                premises.push(n);
+            } else if self.peek_cmd() == Some("\\") {
+                gap = Some(self.pos..self.pos + 2);
+            }
+            if self.peek_cmd() != Some("\\") {
+                break;
+            }
+            self.take_cmd();
+            if premises.len() > 100 {
+                return Err(self.err(open..open + 1, "more than 100 premises"));
+            }
+        }
+        match self.peek() {
+            Some('}') => self.bump(),
+            Some('&') => return Err(self.err_here("separate premises with `\\\\`, not `&`".into())),
+            _ => return Err(self.err(open..open + 1, "this `{` is never closed")),
+        };
+        Ok(Node::Rule { premises, conclusion: Box::new(self.arg()?), label, left })
     }
 
     fn environment(&mut self, at: usize) -> R<Node> {
@@ -780,6 +902,65 @@ impl<'a> Parser<'a> {
             rows.pop();
         }
         Ok(Node::Matrix { rows, open: open.into(), close: close.into(), kind })
+    }
+}
+
+/// Punctuation, operators and relations lose their spacing when they stand
+/// alone in a group or an argument.
+fn lone_is_ordinary(mut n: Node) -> Node {
+    let lone = match &mut n {
+        Node::Row(v) if v.len() == 1 => v.first_mut(),
+        other => Some(other),
+    };
+    if let Some(Node::Sym { class, .. }) = lone {
+        if matches!(class, Class::Punct | Class::Bin | Class::Rel) {
+            *class = Class::Ord;
+        }
+    }
+    n
+}
+
+/// A rule's label is a name such as →I, so its signs take no space.
+fn label_math(mut n: Node) -> Node {
+    if let Node::Row(v) = &mut n {
+        for c in v {
+            *c = lone_is_ordinary(std::mem::replace(c, Node::Space(0.0)));
+        }
+    }
+    lone_is_ordinary(n)
+}
+
+/// `\mathrel{...}` and its family.
+fn classed(class: Class, body: Node) -> Node {
+    match body {
+        Node::Sym { text, upright, .. } if !text.chars().any(char::is_alphabetic) => Node::Sym { text, class, upright },
+        body => Node::Classed { class, body: Box::new(body) },
+    }
+}
+
+/// Start of the message for a command the parser does not know.
+const UNSUPPORTED: &str = "unsupported math command `";
+
+/// The command an error calls unknown.
+pub(super) fn unknown_command(e: &MathError) -> Option<&str> {
+    e.message.strip_prefix(UNSUPPORTED)?.strip_prefix('\\')?.split('`').next()
+}
+
+/// True when the parser gives `\name` a meaning of its own.
+pub(super) fn built_in(name: &str) -> bool {
+    !matches!(parse(&format!("\\{name}")), Err(e) if unknown_command(&e).is_some())
+}
+
+/// The formula without space around it, except a space that a backslash
+/// before it makes part of the formula.
+fn trim(tex: &str) -> &str {
+    let t = tex.trim_start();
+    let end = t.trim_end().len();
+    let slashes = t[..end].bytes().rev().take_while(|b| *b == b'\\').count();
+    if slashes % 2 == 1 && end < t.len() {
+        &t[..end + t[end..].chars().next().unwrap().len_utf8()]
+    } else {
+        &t[..end]
     }
 }
 
@@ -855,8 +1036,32 @@ fn atom(n: &mut Node, prev: &mut Option<Class>) {
             *prev = Some(Class::Ord);
         }
         Node::Stack { base, over, under } => {
-            unary(base, &mut None);
+            *prev = Some(match &mut **base {
+                base @ Node::Sym { .. } => {
+                    atom(base, prev);
+                    prev.unwrap_or(Class::Ord)
+                }
+                base => {
+                    unary(base, &mut None);
+                    Class::Ord
+                }
+            });
             for b in [over, under].into_iter().flatten() {
+                unary(b, &mut None);
+            }
+        }
+        Node::Arrow { over, under, .. } => {
+            for b in [over, under].into_iter().flatten() {
+                unary(b, &mut None);
+            }
+            *prev = Some(Class::Rel);
+        }
+        Node::Classed { class, body } => {
+            unary(body, &mut None);
+            *prev = Some(*class);
+        }
+        Node::Rule { premises, conclusion, label, .. } => {
+            for b in premises.iter_mut().chain([&mut **conclusion]).chain(label.iter_mut().map(|l| &mut **l)) {
                 unary(b, &mut None);
             }
             *prev = Some(Class::Ord);
@@ -918,6 +1123,49 @@ mod tests {
         for t in ["{", "}", r"\left(", r"\right)", r"\frac", r"\begin{cases}", "x^", "a_b_c", "\\", r"\sqrt[", "$", r"\text{"] {
             assert!(parse(t).is_err(), "{t}");
         }
+    }
+
+    #[test]
+    fn symbols_have_names_once_and_classes_that_space_them() {
+        let mut names: Vec<_> = symbols::SYMBOLS.iter().map(|s| s.0).collect();
+        names.sort();
+        assert!(names.windows(2).all(|w| w[0] != w[1]));
+        for (tex, want) in [
+            (r"\Box p \to \Diamond p", "□p → ◇p"),
+            (r"p \Vdash q \nleq r \sqsubseteq s", "p ⊩ q ≰ r ⊑ s"),
+            (r"A \twoheadrightarrow B \rightrightarrows C", "A ↠ B ⇉ C"),
+            (r"a \not\vdash b \not\sqsubseteq c \not= d \not\to e", "a ⊬ b ⋢ c ≠ d ↛ e"),
+            (r"f \mathrel{R} g, A \xrightarrow[g]{f} B", "f R g, A →^f_g B"),
+        ] {
+            assert_eq!(parse(tex).unwrap().plain(), want, "{tex}");
+        }
+        let e = parse(r"a \nleqslant b").unwrap_err();
+        assert!(e.message.contains("no such sign") && e.help.unwrap().contains("\\nleq"));
+        assert!(parse(r"a \not\heartsuit b").unwrap_err().message.contains("no crossed-out form"));
+        assert!(parse(r"\newcommand{\x}{1}").unwrap_err().help.unwrap().contains("macros:"));
+    }
+
+    #[test]
+    fn rules_nest_and_take_labels() {
+        let m = parse(r"\inferrule[\to I]{\inferrule*[left=Cut]{A \\ B}{C} \\ D}{E}").unwrap();
+        let Node::Rule { premises, label, left: false, .. } = &m.node else { panic!("{m:?}") };
+        assert_eq!(premises.len(), 2);
+        assert!(matches!(&premises[0], Node::Rule { left: true, label: Some(l), .. } if **l == Node::Text("Cut".into())));
+        assert!(matches!(&**label.as_ref().unwrap(), Node::Row(v) if matches!(v[0], Node::Sym { class: Class::Ord, .. })));
+        assert_eq!(m.plain(), "((A; B)/C [Cut]; D)/E [→I]");
+        assert!(matches!(parse(r"\inferrule{ }{A}").unwrap().node, Node::Rule { premises, .. } if premises.is_empty()));
+        for (t, want) in [
+            (r"\inferrule{A \\ \\ B}{C}", "empty premise"),
+            (r"\inferrule{A & B}{C}", "separate premises"),
+            (r"\inferrule{A}", "expected something"),
+            (r"\inferrule A B", "expected the premises"),
+            (r"\inferrule*[lab=x]{A}{B}", "left= or right="),
+            (r"\inferrule[x{A}{B}", "never closed"),
+        ] {
+            let e = parse(t).unwrap_err();
+            assert!(e.message.contains(want), "{t}: {e:?}");
+        }
+        assert!(parse(&r"\inferrule{".repeat(3000)).is_err());
     }
 
     #[test]

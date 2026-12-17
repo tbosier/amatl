@@ -68,6 +68,8 @@ pub struct ChartSpec {
     /// Height as a fraction of width.
     pub aspect: f64,
     pub alt: String,
+    /// Columns that name the frame or the point, never plotted by default.
+    pub aside: Vec<String>,
 }
 
 impl ChartSpec {
@@ -95,6 +97,7 @@ impl ChartSpec {
             values: None,
             aspect: 0.56,
             alt: String::new(),
+            aside: vec![],
         }
     }
 }
@@ -105,6 +108,8 @@ pub struct Pt {
     pub y: f64,
     pub lo: f64,
     pub hi: f64,
+    /// Identity across animation frames, within the series.
+    pub id: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -130,10 +135,19 @@ pub struct Chart {
     pub series: Vec<Series>,
     /// The plotted columns, as written in the data.
     pub grid: Grid,
+    /// The series of every frame when the chart is one frame of an
+    /// animation; empty otherwise. Scales and the legend are computed from
+    /// all of them, so they hold still.
+    pub frames: std::sync::Arc<Vec<Vec<Series>>>,
+    /// Point ids are unique in each frame, so a point keeps its identity
+    /// when it changes series.
+    pub roams: bool,
 }
 
 pub const MAX_SERIES: usize = 5;
 const MAX_POINTS: usize = 20_000;
+/// Each series has a place for every category, filled or not.
+const MAX_SLOTS: usize = 1_000_000;
 
 /// Days since 1970 for YYYY-MM or YYYY-MM-DD.
 pub fn date(s: &str) -> Option<f64> {
@@ -172,7 +186,24 @@ fn civil(days: f64) -> (i64, i64, i64) {
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Check the data against the spec. Errors are sentences for the author.
-pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
+pub fn build(spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
+    let rows: Vec<usize> = (0..grid.rows.len()).collect();
+    let mut c = assemble(spec, &grid, &rows)?;
+    for s in &mut c.series {
+        s.pts.iter_mut().enumerate().for_each(|(k, p)| p.iter_mut().for_each(|p| p.id = k));
+    }
+    // The outputs print this grid as a data table, so only the plotted columns
+    // stay: a column the chart leaves out may be one nobody meant to publish.
+    // Animated charts keep theirs the same way, in frames.rs.
+    let used: Vec<&String> = std::iter::once(&c.spec.x).chain(&c.spec.y).chain([&c.spec.series, &c.spec.low, &c.spec.high].into_iter().flatten()).collect();
+    c.grid = grid.keep(|col| used.contains(&col));
+    Ok(c)
+}
+
+/// Chart some rows of a grid. The axis kind, the categories and the series
+/// come from every row, so charts of different rows agree on them. Each
+/// point's `id` is its row; `grid` is left for the caller to fill.
+pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Result<Chart, String> {
     let col = |name: &str| -> Result<usize, String> {
         grid.col(name).ok_or_else(|| {
             let hint = match crate::diag::suggest(name, grid.cols.iter().map(String::as_str)) {
@@ -193,17 +224,20 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         ));
     }
     if spec.x.is_empty() {
-        spec.x = grid.cols[0].clone();
+        spec.x = grid.cols.iter().find(|c| !spec.aside.contains(c)).ok_or("no column is left for the x axis; set x=column")?.clone();
     }
     if spec.y.is_empty() {
         let skip = [Some(&spec.x), spec.series.as_ref(), spec.low.as_ref(), spec.high.as_ref()];
-        spec.y = grid.cols.iter().filter(|c| !skip.contains(&Some(c))).cloned().collect();
+        spec.y = grid.cols.iter().filter(|c| !skip.contains(&Some(c)) && !spec.aside.contains(c)).cloned().collect();
         if spec.series.is_some() || spec.low.is_some() || matches!(spec.ty, ChartType::Heatmap | ChartType::Histogram) {
             spec.y.truncate(1);
         }
     }
     if spec.y.is_empty() {
         return Err("no column to plot; set y=column".into());
+    }
+    if let Some((_, y)) = spec.y.iter().enumerate().find(|(i, y)| spec.y[..*i].contains(y)) {
+        return Err(format!("y names the column `{y}` twice"));
     }
     if spec.low.is_some() != spec.high.is_some() {
         return Err("low and high come together: set both columns".into());
@@ -239,12 +273,8 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         ChartType::Line if all_num => XKind::Number,
         ChartType::Line => XKind::Category,
     };
-    let mut cats: Vec<String> = vec![];
-    for s in &xs {
-        if !cats.iter().any(|c| c == s) {
-            cats.push(s.to_string());
-        }
-    }
+    let mut seen = std::collections::HashSet::new();
+    let cats: Vec<String> = xs.iter().filter(|s| seen.insert(**s)).map(|s| s.to_string()).collect();
     if kind == XKind::Category && cats.len() > 400 {
         return Err("more than 400 categories on the x axis".into());
     }
@@ -272,7 +302,7 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         if l > h || y < l || y > h {
             return Err(format!("row {}: the value {y} is not between low ({l}) and high ({h})", row + 1));
         }
-        Ok(Some(Pt { x: xval(row), y, lo: l, hi: h }))
+        Ok(Some(Pt { x: xval(row), y, lo: l, hi: h, id: row }))
     };
     let mut series: Vec<Series> = vec![];
     match &spec.series {
@@ -282,23 +312,22 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
             }
             let si = col(s)?;
             let yi = col(&spec.y[0])?;
-            for row in 0..grid.rows.len() {
-                let name = &grid.rows[row][si];
-                let i = match series.iter().position(|x| x.name == *name) {
-                    Some(i) => i,
-                    None => {
-                        series.push(Series { name: name.clone(), pts: vec![] });
-                        series.len() - 1
-                    }
-                };
+            let mut at = std::collections::HashMap::new();
+            for r in &grid.rows {
+                at.entry(r[si].as_str()).or_insert_with(|| {
+                    series.push(Series { name: r[si].clone(), pts: vec![] });
+                    series.len() - 1
+                });
+            }
+            for &row in rows {
                 let p = pt(row, yi)?;
-                series[i].pts.push(p);
+                series[at[grid.rows[row][si].as_str()]].pts.push(p);
             }
         }
         None => {
             for y in &spec.y {
                 let yi = col(y)?;
-                let pts = (0..grid.rows.len()).map(|r| pt(r, yi)).collect::<Result<Vec<_>, _>>()?;
+                let pts = rows.iter().map(|&r| pt(r, yi)).collect::<Result<Vec<_>, _>>()?;
                 series.push(Series { name: y.clone(), pts });
             }
         }
@@ -310,6 +339,9 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
         ));
     }
     if kind == XKind::Category {
+        if series.len() * cats.len() > MAX_SLOTS {
+            return Err(format!("{} series of {} categories is too much to draw; aggregate the data before publishing", series.len(), cats.len()));
+        }
         for s in &mut series {
             let mut slots: Vec<Option<Pt>> = vec![None; cats.len()];
             for p in s.pts.iter().flatten() {
@@ -391,11 +423,7 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
             return Err(format!("highlight=\"{h}\" matches no series or category"));
         }
     }
-    // The outputs print this grid as a data table, so only the plotted columns
-    // stay: a column the chart leaves out may be one nobody meant to publish.
-    let used: Vec<&String> = std::iter::once(&spec.x).chain(&spec.y).chain([&spec.series, &spec.low, &spec.high].into_iter().flatten()).collect();
-    let grid = grid.keep(|c| used.contains(&c));
-    Ok(Chart { spec, kind, cats, series, grid })
+    Ok(Chart { spec, kind, cats, series, grid: Grid::default(), frames: Default::default(), roams: false })
 }
 
 /// A readable number: thousands separators, no trailing zeros.
@@ -470,6 +498,20 @@ fn ticks(lo: f64, hi: f64, want: usize) -> (Vec<f64>, f64) {
 }
 
 impl Chart {
+    /// What the chart is, in a few words: "Line chart of loss by step".
+    pub fn name(&self) -> String {
+        let s = &self.spec;
+        let y = if !s.y_label.is_empty() {
+            s.y_label.clone()
+        } else if self.frames.is_empty() {
+            s.y[0].clone()
+        } else {
+            s.y.join(", ")
+        };
+        let x = if s.x_label.is_empty() { s.x.as_str() } else { &s.x_label };
+        format!("{} of {y} by {x}", s.ty.word())
+    }
+
     /// Generated description used when the author gives none.
     pub fn describe(&self) -> String {
         if !self.spec.alt.is_empty() {
@@ -479,23 +521,37 @@ impl Chart {
         let all: Vec<&Pt> = self.series.iter().flat_map(|x| x.pts.iter().flatten()).collect();
         let lo = all.iter().map(|p| p.y).fold(f64::MAX, f64::min);
         let hi = all.iter().map(|p| p.y).fold(f64::MIN, f64::max);
-        let y = if s.y_label.is_empty() { s.y[0].as_str() } else { &s.y_label };
-        let x = if s.x_label.is_empty() { s.x.as_str() } else { &s.x_label };
-        let names: Vec<&str> = self.series.iter().map(|x| x.name.as_str()).collect();
-        let mut d = format!("{} of {y} by {x}", s.ty.word());
-        if names.len() > 1 && s.ty != ChartType::Heatmap {
+        // A series that is absent from this frame is not part of its picture.
+        let here = |x: &&Series| self.frames.is_empty() || x.pts.iter().any(Option::is_some);
+        let names: Vec<&str> = self.series.iter().filter(here).map(|x| x.name.as_str()).collect();
+        let mut d = self.name();
+        if self.series.len() > 1 && s.ty != ChartType::Heatmap {
             d += &format!(" for {}", names.join(", "));
         }
         if s.stack {
-            let top = self.totals().fold(0.0, f64::max);
+            let top = self.totals(&self.series).fold(0.0, f64::max);
             return d + &format!(". Stacked totals reach {}.", fmt(top));
         }
         d + &format!(". Values run from {} to {}.", fmt(lo), fmt(hi))
     }
 
+    /// The series of every frame that shares this chart's scales.
+    fn groups(&self) -> &[Vec<Series>] {
+        if self.frames.is_empty() {
+            std::slice::from_ref(&self.series)
+        } else {
+            &self.frames
+        }
+    }
+
+    /// Every point the scales must hold, in this frame and the others.
+    fn scale_pts(&self) -> impl Iterator<Item = &Pt> {
+        self.groups().iter().flatten().flat_map(|x| x.pts.iter().flatten())
+    }
+
     /// The height of each stacked bar.
-    fn totals(&self) -> impl Iterator<Item = f64> + '_ {
-        (0..self.cats.len()).map(|c| self.series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum())
+    fn totals<'a>(&'a self, series: &'a [Series]) -> impl Iterator<Item = f64> + 'a {
+        (0..self.cats.len()).map(|c| series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum())
     }
 
     fn lit(&self, i: usize) -> bool {
@@ -583,11 +639,11 @@ impl Chart {
         let spec = &self.spec;
         let bars = matches!(spec.ty, ChartType::Bar | ChartType::Histogram);
         let multi = self.series.len() > 1;
-        let pts = || self.series.iter().flat_map(|x| x.pts.iter().flatten());
+        let pts = || self.scale_pts();
         let mut lo = pts().map(|p| p.lo).fold(f64::MAX, f64::min);
         let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
         if spec.stack {
-            hi = self.totals().fold(0.0, f64::max);
+            hi = self.groups().iter().flat_map(|g| self.totals(g)).fold(0.0, f64::max);
         }
         for (v, _) in &spec.hline {
             lo = lo.min(*v);
@@ -624,23 +680,28 @@ impl Chart {
         let bottom_space = size * if spec.x_label.is_empty() { 2.0 } else { 3.5 };
         // Direct labels at line ends when they do not collide; a legend otherwise.
         let mut direct: Vec<usize> = vec![];
+        let mut legend = multi;
         if multi && spec.ty == ChartType::Line {
             let est = |v: f64| (s.h - bottom_space) - (v - lo) / (hi - lo) * (s.h - bottom_space - top - size);
-            let mut ends: Vec<(usize, f64)> = self
-                .series
-                .iter()
-                .enumerate()
-                .filter_map(|(i, x)| x.pts.iter().rev().flatten().next().map(|p| (i, est(p.y))))
-                .collect();
-            ends.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let clash = ends.windows(2).any(|w| w[1].1 - w[0].1 < size * 1.3);
-            let lw = ends.iter().map(|(i, _)| width(&self.series[*i].name, Font::SansSemi, size)).fold(0.0, f64::max);
+            let ends = |g: &[Series]| {
+                let mut v: Vec<(usize, f64)> =
+                    g.iter().enumerate().filter_map(|(i, x)| x.pts.iter().rev().flatten().next().map(|p| (i, est(p.y)))).collect();
+                v.sort_by(|a, b| a.1.total_cmp(&b.1));
+                v
+            };
+            // Every frame decides together, so the legend never comes and goes.
+            // A series missing from a frame has no end to label, so then too
+            // the names go in a legend.
+            let used: Vec<usize> = (0..self.series.len()).filter(|i| self.groups().iter().any(|g| g[*i].pts.iter().any(Option::is_some))).collect();
+            let clash = self.groups().iter().map(|g| ends(g)).any(|e| e.len() < used.len() || e.windows(2).any(|w| w[1].1 - w[0].1 < size * 1.3));
+            let lw = used.iter().map(|i| width(&self.series[*i].name, Font::SansSemi, size)).fold(0.0, f64::max);
             if !clash && lw < s.w * 0.24 {
                 right = lw + size * 1.2;
-                direct = ends.into_iter().map(|e| e.0).collect();
+                direct = ends(&self.series).into_iter().map(|e| e.0).collect();
+                legend = false;
             }
         }
-        if multi && direct.is_empty() {
+        if legend {
             top = self.legend(s, top, size, spec.ty == ChartType::Scatter);
         }
         top += size * 0.8;
@@ -812,7 +873,7 @@ impl Chart {
                             .key(format!("bar:{}:{cat}", se.name))
                             .tip(tip(se, p));
                         if p.lo < p.hi {
-                            whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4));
+                            whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4), &format!("{}:{cat}", se.name));
                         } else if !spec.stack
                             && spec.values.unwrap_or(!multi && self.cats.len() <= 8 && spec.ty == ChartType::Bar)
                         {
@@ -827,6 +888,10 @@ impl Chart {
                 }
             }
             ChartType::Line => {
+                // Frames may have different numbers of points, so say which
+                // point each corner of a line is.
+                let framed = !self.frames.is_empty();
+                let corner = |p: &Pt| p.id as u32;
                 if spec.low.is_some() {
                     for (i, se) in self.series.iter().enumerate() {
                         for (r, run) in runs(&se.pts).iter().enumerate() {
@@ -838,10 +903,11 @@ impl Chart {
                                 path.push(Seg::L(sx(p.x), sy(p.lo)));
                             }
                             path.push(Seg::Z);
-                            s.push(Shape::Path(path))
-                                .fill(self.paint(i))
-                                .opacity(0.18)
-                                .key(format!("band:{}:{r}", se.name));
+                            let it = s.push(Shape::Path(path)).fill(self.paint(i)).opacity(0.18).key(format!("band:{}:{r}", se.name));
+                            if framed {
+                                let (hi, lo) = (run.iter().map(|p| corner(p) * 2), run.iter().rev().map(|p| corner(p) * 2 + 1));
+                                it.corners = hi.chain(lo).collect();
+                            }
                         }
                     }
                 }
@@ -856,18 +922,26 @@ impl Chart {
                             .enumerate()
                             .map(|(k, p)| if k == 0 { Seg::M(sx(p.x), sy(p.y)) } else { Seg::L(sx(p.x), sy(p.y)) })
                             .collect();
-                        s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", se.name));
+                        let it = s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", se.name));
+                        if framed {
+                            it.corners = run.iter().map(corner).collect();
+                        }
                     }
-                    let few = se.pts.len() <= 12;
+                    let few = self.groups().iter().all(|g| g[i].pts.len() <= 12);
                     // The end gets a dot only when a direct label hangs off it.
                     let last = se.pts.iter().rposition(Option::is_some).filter(|_| direct.contains(&i));
                     for (k, p) in se.pts.iter().enumerate() {
                         let Some(p) = p else { continue };
-                        if few || Some(k) == last {
+                        // A point with no neighbor has no line to show it.
+                        let gap = |k: Option<usize>| k.and_then(|k| se.pts.get(k)).is_none_or(Option::is_none);
+                        let alone = gap(k.checked_sub(1)) && gap(Some(k + 1));
+                        if few || alone || Some(k) == last {
+                            // The dot at a labeled end stays on the end.
+                            let key = if few || Some(k) != last { format!("pt:{}:{}", se.name, p.id) } else { format!("end:{}", se.name) };
                             s.push(Shape::Circle { cx: sx(p.x), cy: sy(p.y), r: sw * 1.8 })
                                 .fill(self.paint(i))
                                 .stroke(Paint::Paper, sw * 0.8)
-                                .key(format!("pt:{}:{k}", se.name))
+                                .key(key)
                                 .tip(tip(se, p));
                         } else {
                             // Invisible target so every value can still be inspected.
@@ -891,13 +965,13 @@ impl Chart {
             ChartType::Scatter => {
                 let r = (size * 0.34).max(1.6);
                 for (i, se) in self.series.iter().enumerate() {
-                    for (k, p) in se.pts.iter().enumerate() {
-                        let Some(p) = p else { continue };
+                    for p in se.pts.iter().flatten() {
+                        let key = if self.roams { format!(":{}", p.id) } else { format!("{}:{}", se.name, p.id) };
                         if p.lo < p.hi {
-                            whisker(s, sx(p.x), sy(p.lo), sy(p.hi), r * 0.8);
+                            whisker(s, sx(p.x), sy(p.lo), sy(p.hi), r * 0.8, &key);
                         }
                         let t = format!("{} ({}, {})", se.name, fmt(p.x), fmt(p.y));
-                        marker(s, i, sx(p.x), sy(p.y), r, self.paint(i)).key(format!("pt:{}:{k}", se.name)).tip(t);
+                        marker(s, i, sx(p.x), sy(p.y), r, self.paint(i)).key(format!("pt:{key}")).tip(t);
                     }
                 }
             }
@@ -909,7 +983,7 @@ impl Chart {
     fn hbars(&self, s: &mut Scene, size: f64, dots: bool) {
         let spec = &self.spec;
         let multi = self.series.len() > 1;
-        let pts = || self.series.iter().flat_map(|x| x.pts.iter().flatten());
+        let pts = || self.scale_pts();
         let mut lo = pts().map(|p| p.lo).fold(f64::MAX, f64::min);
         let mut hi = pts().map(|p| p.hi).fold(f64::MIN, f64::max);
         for (v, _) in &spec.hline {
@@ -997,7 +1071,7 @@ impl Chart {
                         .key(format!("bar:{}:{cat}", se.name))
                         .tip(t);
                     if p.lo < p.hi {
-                        s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1);
+                        s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1).key(format!("iv:{}:{cat}", se.name));
                     } else if spec.values.unwrap_or(groups <= 3.0 && self.cats.len() as f64 * groups <= 24.0) {
                         let l = fmt(p.y);
                         let (tx, an) =
@@ -1016,9 +1090,9 @@ impl Chart {
 
     fn heatmap(&self, s: &mut Scene, size: f64) {
         let top0 = self.header(s, size, "");
-        let vals: Vec<f64> = self.series.iter().flat_map(|x| x.pts.iter().flatten()).map(|p| p.y).collect();
-        let lo = vals.iter().copied().fold(f64::MAX, f64::min);
-        let hi = vals.iter().copied().fold(f64::MIN, f64::max);
+        let vals: Vec<f64> = self.scale_pts().map(|p| p.y).collect();
+        let lo = self.spec.y_min.unwrap_or(vals.iter().copied().fold(f64::MAX, f64::min));
+        let hi = self.spec.y_max.unwrap_or(vals.iter().copied().fold(f64::MIN, f64::max));
         let t = |v: f64| if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
         let label_w = self.series.iter().map(|x| width(&x.name, Font::Sans, size)).fold(0.0, f64::max).min(s.w * 0.35);
         let pl = label_w + size * 0.8;
@@ -1073,10 +1147,10 @@ fn runs(pts: &[Option<Pt>]) -> Vec<Vec<Pt>> {
     out
 }
 
-fn whisker(s: &mut Scene, x: f64, y1: f64, y2: f64, cap: f64) {
-    s.line(x, y1, x, y2, Paint::Ink, 1.1);
-    s.line(x - cap, y1, x + cap, y1, Paint::Ink, 1.1);
-    s.line(x - cap, y2, x + cap, y2, Paint::Ink, 1.1);
+fn whisker(s: &mut Scene, x: f64, y1: f64, y2: f64, cap: f64, key: &str) {
+    s.line(x, y1, x, y2, Paint::Ink, 1.1).key(format!("iv:{key}"));
+    s.line(x - cap, y1, x + cap, y1, Paint::Ink, 1.1).key(format!("lo:{key}"));
+    s.line(x - cap, y2, x + cap, y2, Paint::Ink, 1.1).key(format!("hi:{key}"));
 }
 
 /// A different shape per series, so color is never the only cue.

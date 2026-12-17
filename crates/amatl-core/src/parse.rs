@@ -9,6 +9,7 @@ use crate::chart::{self, ChartSpec, ChartType};
 use crate::data::{Grid, Table};
 use crate::diag::{suggest, Diagnostic, Diags, Span};
 use crate::diagram;
+use crate::frames::{self, FrameSpec, MAX_FRAMES};
 use crate::ir::*;
 use crate::math;
 use crate::meta::{self, Kind, Meta};
@@ -48,8 +49,8 @@ impl Origin {
 #[derive(Debug, Clone)]
 pub struct Attr {
     pub key: String,
-    /// The value as plain text: `\"` is a quote, `\\` a backslash, and any
-    /// other backslash is itself.
+    /// The value as plain text: `\"` is a quote, and any other backslash is
+    /// itself.
     pub value: String,
     pub span: Span,
     /// The value as Markdown source, for titles and captions. It is `value`,
@@ -128,16 +129,12 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
                     let c = inner[i..].chars().next().unwrap();
                     i += c.len_utf8();
                     match (c, b.get(i)) {
+                        // `\"` is a quote mark. Any other backslash is the
+                        // author's, as in title="$\inferrule{A \\ B}{C}$".
                         ('\\', Some(b'"')) => {
                             origin.piece(md.len(), at(i));
                             v.push('"');
                             md.push('"');
-                            i += 1;
-                        }
-                        ('\\', Some(b'\\')) => {
-                            origin.piece(md.len(), at(i));
-                            v.push('\\');
-                            md.push('\\');
                             i += 1;
                         }
                         ('"', _) => {
@@ -750,8 +747,15 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        match math::parse(src) {
-            Ok(m) => Some(Block { span, id, kind: BlockKind::Math { math: m, number: None } }),
+        let math = self.math(src, at)?;
+        Some(Block { span, id, kind: BlockKind::Math { math, number: None } })
+    }
+
+    /// Every formula in a document is read here, with the author's macros.
+    /// `at` finds a byte of `tex` in the file.
+    fn math(&self, tex: &str, at: &dyn Fn(usize) -> usize) -> Option<math::Math> {
+        match math::parse_with(tex, &self.meta.macros) {
+            Ok(m) => Some(m),
             Err(e) => {
                 let mut d = Diagnostic::error("N302", e.message).at(at(e.span.start)..at(e.span.end));
                 if let Some(h) = e.help {
@@ -785,7 +789,8 @@ impl<'a> Parser<'a> {
             "table" => &["src"],
             "chart" => &[
                 "type", "data", "x", "y", "series", "low", "high", "title", "x-label", "y-label", "x-min", "x-max", "y-min", "y-max", "highlight",
-                "horizontal", "stack", "hline", "vline", "unit", "values", "height", "alt", "caption",
+                "horizontal", "stack", "hline", "vline", "unit", "values", "height", "alt", "caption", "frame", "id", "frame-title",
+                "transition", "duration", "autoplay", "hold", "print",
             ],
             "diagram" => &["direction", "highlight", "caption", "alt", "title"],
             "animation" => &["title", "transition", "duration", "autoplay", "hold", "print", "caption"],
@@ -929,6 +934,19 @@ impl<'a> Parser<'a> {
 
     /// A title or caption written as an attribute: one run of Markdown text.
     fn inline_attr(&mut self, a: &Attr) -> Vec<Inline> {
+        // Before, `\\` was the way to keep a backslash, as in `$\\alpha$`.
+        // Now it is a TeX row break, so say so where it cannot be one.
+        let b = a.md.as_bytes();
+        for k in 0..b.len().saturating_sub(2) {
+            if b[k] == b'\\' && b[k + 1] == b'\\' && (b[k + 2].is_ascii_alphabetic() || b[k + 2] == b'%') && (k == 0 || b[k - 1] != b'\\') {
+                let end = k + 2 + b[k + 2..].iter().take_while(|c| c.is_ascii_alphabetic()).count().max(1);
+                self.diags.push(
+                    Diagnostic::warning("N127", format!("`{}` is a TeX row break and then `{}`", &a.md[k..end], &a.md[k + 2..end]))
+                        .at(a.origin.at(k)..a.origin.at(end))
+                        .help(format!("inside quotes only \\\" is an escape: write {} for the command", &a.md[k + 1..end])),
+                );
+            }
+        }
         // The character in front keeps "1. The first case" a line of text
         // instead of a list. It is taken off again below.
         let s = format!("{MARK} {}", a.md);
@@ -1222,6 +1240,20 @@ impl<'a> Parser<'a> {
             }
         }
         let at = attrs.span.clone();
+        if let Some(f) = attrs.attr("frame") {
+            return self.framed_chart(attrs, f.value.clone(), spec, grid, caption, span);
+        }
+        for k in ["id", "frame-title", "transition", "duration", "autoplay", "hold", "print"] {
+            if let Some(a) = attrs.attr(k) {
+                let mut d = Diagnostic::error("N144", format!("`{k}` works only together with frame=")).at(a.span.clone());
+                d = d.help(if k == "id" {
+                    "id= names a column that follows each point between frames; a label is written {#fig:name}"
+                } else {
+                    "frame= names the column that says which frame each row belongs to"
+                });
+                self.diags.push(d);
+            }
+        }
         match chart::build(spec, grid) {
             Ok(c) => {
                 let uid = self.next_uid();
@@ -1233,6 +1265,44 @@ impl<'a> Parser<'a> {
                 None
             }
         }
+    }
+
+    /// A chart with `frame=`: one data table that becomes an animation, the
+    /// same block that `::: animation` makes.
+    fn framed_chart(&mut self, attrs: &Attrs, frame: String, spec: ChartSpec, grid: Grid, caption: Vec<Inline>, span: Span) -> Option<Block> {
+        let mut title = spec.title.clone();
+        let opt = |k: &str| attrs.get(k).map(str::to_string);
+        let morph = attrs.get("transition") == Some("morph");
+        let by = FrameSpec { frame, id: opt("id"), title: opt("frame-title"), morph };
+        let framed = match frames::split(spec, &by, &grid) {
+            Ok(f) => f,
+            Err((key, e)) => {
+                let at = attrs.attr(key).map_or(&attrs.span, |a| &a.span).clone();
+                self.err(if key.is_empty() { "N143" } else { "N144" }, e, at);
+                return None;
+            }
+        };
+        if title.is_empty() {
+            // Screen readers announce the animation by its title.
+            title = framed.frames[0].1.name();
+        }
+        let at = |k: &str| attrs.attr(k).map_or(&attrs.span, |a| &a.span).clone();
+        if let Some(w) = framed.warning {
+            self.diags.push(Diagnostic::warning("N145", w).at(at("frame")).help("add a column that names each point, and set id= to it"));
+        }
+        if by.id.is_some() && !matches!(attrs.get("transition"), Some("morph" | "highlight")) {
+            self.diags.push(Diagnostic::warning("N145", "id= has no effect with this transition, because no point moves").at(at("id")).help("add transition=morph"));
+        }
+        let frames = framed
+            .frames
+            .into_iter()
+            .map(|(title, c)| {
+                let visual = Box::new(Visual { chart: Some(c), diagram: None, uid: self.next_uid() });
+                let block = Block { span: span.clone(), id: None, kind: BlockKind::Visual { visual, caption: vec![], number: None } };
+                Frame { title, blocks: vec![block], span: span.clone() }
+            })
+            .collect();
+        Some(self.playback(attrs, title, caption, frames, span))
     }
 
     fn diagram(&mut self, attrs: &Attrs, inner: Span, span: Span) -> Option<Block> {
@@ -1278,7 +1348,6 @@ impl<'a> Parser<'a> {
     }
 
     fn animation(&mut self, attrs: &Attrs, body: &[Raw], span: Span, name_span: Span, depth: usize) -> Option<Block> {
-        let id = attrs.id.as_ref().map(|i| i.0.clone());
         let mut frames = vec![];
         let mut rest = vec![];
         for r in body {
@@ -1313,10 +1382,17 @@ impl<'a> Parser<'a> {
             self.err("N153", "an animation needs at least two ::: frame blocks", name_span);
             return None;
         }
-        if frames.len() > 60 {
-            self.err("N153", "an animation holds at most 60 frames", name_span);
+        if frames.len() > MAX_FRAMES {
+            self.err("N153", format!("an animation holds at most {MAX_FRAMES} frames"), name_span);
             return None;
         }
+        let title = attrs.get("title").unwrap_or("").to_string();
+        Some(self.playback(attrs, title, caption, frames, span))
+    }
+
+    /// An animation block from its frames and the options that play it.
+    fn playback(&mut self, attrs: &Attrs, title: String, caption: Vec<Inline>, frames: Vec<Frame>, span: Span) -> Block {
+        let id = attrs.id.as_ref().map(|i| i.0.clone());
         let transition = match attrs.attr("transition") {
             None => Transition::Fade,
             Some(t) => match t.value.as_str() {
@@ -1373,22 +1449,7 @@ impl<'a> Parser<'a> {
             },
         };
         let uid = self.next_uid();
-        Some(Block {
-            span,
-            id,
-            kind: BlockKind::Animation {
-                title: attrs.get("title").unwrap_or("").to_string(),
-                caption,
-                frames,
-                transition,
-                duration_ms,
-                autoplay,
-                hold_ms,
-                print,
-                number: None,
-                uid,
-            },
-        })
+        Block { span, id, kind: BlockKind::Animation { title, caption, frames, transition, duration_ms, autoplay, hold_ms, print, number: None, uid } }
     }
 
     fn slides(&mut self, raws: Vec<Raw>) -> Vec<Slide> {
@@ -1940,33 +2001,21 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
                 if after.is_some_and(|c| c.is_ascii_digit()) {
                     return vec![Inline::Text(self.src[range.clone()].to_string())];
                 }
-                match math::parse(t) {
-                    Ok(m) => vec![Inline::Math(m)],
-                    Err(e) => {
-                        let tex_at = range.start + 1;
-                        let mut d = Diagnostic::error("N302", e.message).at(self.span(&(tex_at + e.span.start..tex_at + e.span.end)));
-                        if let Some(h) = e.help {
-                            d = d.help(h);
-                        }
-                        self.p.diags.push(d);
-                        vec![Inline::Code(t.to_string())]
-                    }
+                let tex_at = range.start + 1;
+                let origin = self.origin;
+                match self.p.math(t, &|i| origin.at(tex_at + i)) {
+                    Some(m) => vec![Inline::Math(m)],
+                    None => vec![Inline::Code(t.to_string())],
                 }
             }
             Event::DisplayMath(t) => {
                 // Set apart only in a paragraph of its own. In a heading or a
                 // table cell it is part of the line.
-                match math::parse(t) {
-                    Ok(m) => vec![Inline::Math(m)],
-                    Err(e) => {
-                        let tex_at = range.start + 2;
-                        let mut d = Diagnostic::error("N302", e.message).at(self.span(&(tex_at + e.span.start..tex_at + e.span.end)));
-                        if let Some(h) = e.help {
-                            d = d.help(h);
-                        }
-                        self.p.diags.push(d);
-                        vec![]
-                    }
+                let tex_at = range.start + 2;
+                let origin = self.origin;
+                match self.p.math(t, &|i| origin.at(tex_at + i)) {
+                    Some(m) => vec![Inline::Math(m)],
+                    None => vec![],
                 }
             }
             Event::Start(Tag::Emphasis) => vec![Inline::Emph(self.inlines(TagEnd::Emphasis))],
@@ -2123,6 +2172,45 @@ mod tests {
         assert!(!d.blocks.is_empty());
         let (_, diags) = doc("::: note {colour=red}\nx\n:::\n");
         assert!(diags[0].message.contains("not an option"));
+    }
+
+    /// Every place that takes math takes macros, and an error there points at
+    /// the use.
+    #[test]
+    fn macros_work_and_fail_in_every_place() {
+        let head = "---\ntitle: T\nmacros:\n  \\good: \\mathbb{N}\n  \\bad: x + \\nosuch\n---\n\n";
+        for place in [
+            "Inline $@$.\n",
+            "# Heading $@$\n",
+            "$$\n@\n$$\n",
+            "$$ @ $$ {#eq:a}\n",
+            "Text then $$@$$ and more.\n",
+            "- item $@$\n- item $$@$$\n",
+            "> quote $@$\n",
+            "| a | b |\n|---|---|\n| $@$ | 1 |\n",
+            "::: table\n| a |\n|---|\n| 1 |\n\nCaption $@$.\n:::\n",
+            "::: theorem {title=\"On $@$\"}\nx\n:::\n",
+            "::: note {title=\"On $@$\"}\nx\n:::\n",
+            "::: chart {type=line x=a y=b}\n| a | b |\n|---|---|\n| 1 | 2 |\n| 2 | 3 |\n\nCaption $@$.\n:::\n",
+            ":::: animation {caption=\"On $@$\"}\n::: frame\n$@$\n:::\n::: frame\n$$@$$\n:::\n::::\n",
+            "Note.[^a]\n\n[^a]: See $@$.\n",
+            ":::: appendix\n# App $@$\n::::\n",
+        ] {
+            let t = head.to_string() + &place.replace('@', "\\good");
+            let diags = Diags::default();
+            let d = crate::compile(&t, &NoFiles, None, &diags);
+            let diags = diags.take();
+            assert!(diags.is_empty(), "{place}: {diags:?}");
+            let s = format!("{d:?}");
+            assert!(s.contains("ℕ") && !s.contains("Code(\""), "{place}: {s}");
+            let t = head.to_string() + &place.replace('@', "\\bad");
+            let errs = crate::compile_errors(&t);
+            assert!(!errs.is_empty(), "{place}");
+            for e in errs {
+                assert!(e.message.ends_with("from the macro `\\bad`"), "{place}: {e:?}");
+                assert_eq!(&t[e.span.clone().unwrap()], "\\bad", "{place}");
+            }
+        }
     }
 
     #[test]

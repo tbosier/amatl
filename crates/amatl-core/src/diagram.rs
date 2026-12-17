@@ -79,10 +79,10 @@ fn lex(line: &str) -> Result<Vec<Tok>, String> {
                 let ch = line[j..].chars().next().unwrap();
                 j += ch.len_utf8();
                 match (ch, b.get(j)) {
-                    // As in block options: only a quote or a backslash is
-                    // escaped, and any other backslash is itself.
-                    ('\\', Some(n @ (b'"' | b'\\'))) => {
-                        s.push(*n as char);
+                    // As in block options: only a quote is escaped, and any
+                    // other backslash is itself.
+                    ('\\', Some(b'"')) => {
+                        s.push('"');
                         j += 1;
                     }
                     ('"', _) => {

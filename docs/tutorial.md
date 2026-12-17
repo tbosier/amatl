@@ -164,6 +164,10 @@ Each block needs more colons than the one inside it. On the web, with
 where it is now. In the PDF every frame prints small and labeled. In
 PowerPoint each frame is a slide.
 
+If the frames differ only in their data, one CSV file and one chart are
+enough. See
+[An animated chart from one table](language.md#an-animated-chart-from-one-table).
+
 `examples/talk` in this repository is a full deck built this way.
 
 ## Where next

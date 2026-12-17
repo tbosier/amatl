@@ -81,6 +81,7 @@ impl Writer<'_> {
                 let lim = match (&**base, limits) {
                     (_, Limits::Always) => true,
                     (Node::Func { limits: l, .. }, Limits::Auto) => *l,
+                    (Node::Classed { class: Class::Op, .. }, Limits::Auto) => true,
                     _ => false,
                 };
                 if lim {
@@ -201,6 +202,85 @@ impl Writer<'_> {
                 };
                 self.run(t, true, s)
             }
+            Node::Arrow { ch, over, under } => {
+                // The form PowerPoint itself writes for an arrow with a label.
+                let group = |x: Option<&Node>, pos: &str, s: &mut String| {
+                    *s += &format!(
+                        "<m:groupChr><m:groupChrPr><m:chr m:val=\"{ch}\"/><m:pos m:val=\"{pos}\"/><m:vertJc m:val=\"{pos}\"/>{}</m:groupChrPr><m:e>",
+                        self.ctrl()
+                    );
+                    self.run("\u{2002}", true, s);
+                    if let Some(x) = x {
+                        self.node(x, s);
+                    }
+                    self.run("\u{2002}", true, s);
+                    *s += "</m:e></m:groupChr>";
+                };
+                *s += &format!("<m:box><m:boxPr><m:opEmu m:val=\"1\"/>{}</m:boxPr><m:e>", self.ctrl());
+                match (over, under) {
+                    (Some(o), Some(u)) => {
+                        *s += &format!("<m:limLow><m:limLowPr>{}</m:limLowPr><m:e>", self.ctrl());
+                        group(Some(o), "bot", s);
+                        *s += "</m:e>";
+                        self.wrap("lim", u, s);
+                        *s += "</m:limLow>";
+                    }
+                    (None, Some(u)) => group(Some(u), "top", s),
+                    (o, None) => group(o.as_deref(), "bot", s),
+                }
+                *s += "</m:e></m:box>";
+            }
+            Node::Classed { class, body } => {
+                if matches!(class, Class::Rel | Class::Bin) {
+                    *s += &format!("<m:box><m:boxPr><m:opEmu m:val=\"1\"/>{}</m:boxPr>", self.ctrl());
+                    self.wrap("e", body, s);
+                    *s += "</m:box>";
+                } else {
+                    self.node(body, s)
+                }
+            }
+            Node::Rule { premises, conclusion, label, left } => {
+                let label = label.as_ref().map(|l| {
+                    let small = Writer { size: self.size * 4 / 5, color: self.color };
+                    let mut t = String::new();
+                    small.node(l, &mut t);
+                    t
+                });
+                if let (true, Some(l)) = (left, &label) {
+                    *s += l;
+                    self.run("\u{2005}", true, s);
+                }
+                *s += &format!("<m:f><m:fPr><m:type m:val=\"bar\"/>{}</m:fPr><m:num>", self.ctrl());
+                if premises.is_empty() {
+                    // An empty slot would show as a dotted box.
+                    self.run("\u{2003}", true, s);
+                }
+                let nested = premises.iter().any(|p| matches!(p, Node::Rule { .. }));
+                for (i, p) in premises.iter().enumerate() {
+                    if i > 0 {
+                        self.run("\u{2003}\u{2003}", true, s);
+                    }
+                    if nested && !matches!(p, Node::Rule { .. }) {
+                        // Beside a rule, a plain premise stands level with the
+                        // rule's conclusion: the lower half of a fraction
+                        // without a bar.
+                        *s += &format!("<m:f><m:fPr><m:type m:val=\"noBar\"/>{}</m:fPr><m:num>", self.ctrl());
+                        self.run("\u{2003}", true, s);
+                        *s += "</m:num>";
+                        self.wrap("den", p, s);
+                        *s += "</m:f>";
+                    } else {
+                        self.node(p, s);
+                    }
+                }
+                *s += "</m:num>";
+                self.wrap("den", conclusion, s);
+                *s += "</m:f>";
+                if let (false, Some(l)) = (left, &label) {
+                    self.run("\u{2005}", true, s);
+                    *s += l;
+                }
+            }
             Node::Display(_, body) | Node::Key { body, .. } => self.node(body, s),
             Node::Boxed(body) => {
                 *s += &format!("<m:borderBox><m:borderBoxPr>{}</m:borderBoxPr>", self.ctrl());
@@ -260,7 +340,14 @@ impl Writer<'_> {
             };
             let end = v[i + 1..]
                 .iter()
-                .position(|n| matches!(n, Node::Sym { class: Class::Rel | Class::Bin | Class::Punct, .. }))
+                .position(|n| {
+                    matches!(
+                        n,
+                        Node::Sym { class: Class::Rel | Class::Bin | Class::Punct, .. }
+                            | Node::Arrow { .. }
+                            | Node::Classed { class: Class::Rel | Class::Bin | Class::Punct, .. }
+                    )
+                })
                 .map_or(v.len(), |p| i + 1 + p);
             let loc = match limits {
                 Limits::Never => "subSup",
@@ -303,6 +390,9 @@ mod tests {
             r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
             r"\hat{\theta} = \arg\max_\theta \left\{ \frac{a}{b} \right\}",
             r"\begin{cases} 1 & x>0 \\ 0 & \text{else} \end{cases}",
+            r"\inferrule[\land I]{\inferrule*[left=Cut]{A \\ B}{C} \\ D}{E} \inferrule{ }{F}",
+            r"A \xrightarrow[a]{b} B \xleftarrow{c} C \xmapsto[d]{} D \xrightarrow{} E",
+            r"a \mathrel{R < S} b \mathbin{\&} c \mathop{\mathrm{colim}}_i \with \lvert x \rvert",
         ] {
             let x = super::write(&parse(t).unwrap(), 2400, "101010");
             let wrapped = format!("<r xmlns:a=\"a\">{x}</r>");
