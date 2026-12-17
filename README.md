@@ -9,12 +9,11 @@ paper or a deck to look finished without spending an afternoon on layout.
 ---
 title: Did the new checkout help?
 kind: deck
-bibliography: refs.bib
 ---
 
 # The model
 
-With a flat prior, orders $k$ out of $n$ visits give
+With a flat prior, $k$ orders in $n$ visits give
 
 $$
 \theta \mid k, n \sim \mathrm{Beta}(1 + k,\ 1 + n - k)
@@ -24,10 +23,17 @@ $$ {#eq:post}
 
 # What the data says
 
-::: chart {#fig:post type=line data="posterior.csv" x=rate y=A,B}
-After 14 days the two posteriors barely overlap.
+::: chart {#fig:rate type=dot x=checkout y=rate low=low high=high}
+| checkout | rate | low | high |
+|----------|------|-----|------|
+| old      | 3.1  | 2.8 | 3.4  |
+| new      | 3.9  | 3.6 | 4.3  |
+
+Orders per 100 visits, with 95% intervals from [@eq:post].
 :::
 ```
+
+Save it as `talk.md` and run:
 
 ```sh
 amatl build talk.md
@@ -47,7 +53,7 @@ Pages and slides from the [examples](#examples), as Amatl prints them.
 ## What it does
 
 - Markdown with math, numbered figures, tables, equations and theorems,
-  cross-references (`[@fig:post]` prints "Figure 1"), footnotes, and
+  cross-references (`[@fig:rate]` prints "Figure 1"), footnotes, and
   citations from a BibTeX file in six styles.
 - Charts (line, scatter, bar, dot with intervals, histogram, heatmap) and
   box-and-arrow diagrams, written in the document and drawn the same way
