@@ -101,9 +101,9 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
                     let c = inner[i..].chars().next().unwrap();
                     i += c.len_utf8();
                     match c {
-                        // `\"` and `\\` are escapes. Any other backslash is
-                        // the author's, as in title="The set $\N$".
-                        '\\' if i < b.len() && matches!(b[i], b'"' | b'\\') => {
+                        // `\"` is a quote mark. Any other backslash is the
+                        // author's, as in title="$\inferrule{A \\ B}{C}$".
+                        '\\' if i < b.len() && b[i] == b'"' => {
                             v.push(b[i] as char);
                             i += 1;
                         }

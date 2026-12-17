@@ -340,7 +340,14 @@ impl Writer<'_> {
             };
             let end = v[i + 1..]
                 .iter()
-                .position(|n| matches!(n, Node::Sym { class: Class::Rel | Class::Bin | Class::Punct, .. }))
+                .position(|n| {
+                    matches!(
+                        n,
+                        Node::Sym { class: Class::Rel | Class::Bin | Class::Punct, .. }
+                            | Node::Arrow { .. }
+                            | Node::Classed { class: Class::Rel | Class::Bin | Class::Punct, .. }
+                    )
+                })
                 .map_or(v.len(), |p| i + 1 + p);
             let loc = match limits {
                 Limits::Never => "subSup",

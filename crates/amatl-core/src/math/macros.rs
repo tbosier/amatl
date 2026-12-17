@@ -149,10 +149,10 @@ const TEXT: &[&str] = &["text", "textrm", "textbf", "textit", "mbox"];
 /// one is expected is put in braces, so `\frac\N 2` and `x_\N` work.
 fn arity(cmd: &str) -> usize {
     match cmd {
-        "frac" | "dfrac" | "tfrac" | "binom" | "overset" | "underset" | "stackrel" | "inferrule" => 2,
+        "frac" | "dfrac" | "tfrac" | "binom" | "overset" | "underset" | "stackrel" | "inferrule" | "key" => 2,
         "sqrt" | "hat" | "widehat" | "tilde" | "widetilde" | "bar" | "vec" | "dot" | "ddot" | "breve" | "check" | "acute"
         | "grave" | "overline" | "underline" | "overbrace" | "underbrace" | "boxed" | "text" | "textrm" | "textbf"
-        | "textit" | "mbox" | "operatorname" | "pmod" | "boldsymbol" | "bm" | "ensuremath" => 1,
+        | "textit" | "mbox" | "operatorname" | "pmod" | "boldsymbol" | "bm" | "ensuremath" | "substack" => 1,
         c if c.starts_with("math") || takes_option(c) => 1,
         _ => 0,
     }
@@ -206,7 +206,8 @@ impl Expanded<'_> {
         // When something is missing, the parser stops at the token after the
         // gap. If a macro ends just before, the gap is in the macro.
         let ended = e.span.start >= self.text.len();
-        if (ended || first.via.is_none()) && matches!(self.text.as_bytes().get(e.span.start), None | Some(b'}' | b'&')) {
+        let missing = e.message.starts_with("expected") || e.message.contains("ends too early");
+        if missing && (ended || first.via.is_none()) && matches!(self.text.as_bytes().get(e.span.start), None | Some(b'}' | b'&')) {
             let before = if ended { i + 1 } else { i };
             if let Some(m) = self.map[..before].iter().rposition(|m| !m.1.blank()).filter(|m| self.map[*m].1.via.is_some()) {
                 first = self.map[m].1;
@@ -272,7 +273,7 @@ impl Macros {
             let sizes: Vec<usize> = args.iter().map(|a| size(a)).collect();
             let cost: usize = 1 + m.body.iter().map(|p| match p {
                 Piece::Tok(t) => t.len(),
-                Piece::Arg(n) => sizes[*n],
+                Piece::Arg(n) => sizes[*n].max(1),
             }).sum::<usize>() + sizes.iter().sum::<usize>();
             work += cost;
             let spent = self.spent.get().saturating_add(cost);
@@ -768,12 +769,16 @@ impl<'a> Lines<'a> {
         let (mut args, mut default) = (0, None);
         match how {
             "def" => {
-                while self.skip() && self.peek() == Some('#') {
+                while self.peek() == Some('#') {
                     args += 1;
                     if !self.s[self.pos + 1..].starts_with(&args.to_string()) || args > 9 {
                         return fail(m, format!("the arguments of `\\{name}` are not #1, #2 and so on"), FORMS);
                     }
                     self.pos += 2;
+                }
+                // TeX reads `#1 #2` and `#1.` as arguments that end at that text.
+                if self.peek() != Some('{') {
+                    return fail(m, format!("`\\{name}` has an argument that ends at some text, which is not supported"), FORMS);
                 }
             }
             "DeclareMathOperator" => {}
@@ -803,7 +808,7 @@ impl<'a> Lines<'a> {
             "newcommand" | "DeclareMathOperator" if exists => {
                 return Err((format!("`\\{name}` is defined twice"), "use \\renewcommand to replace the first one on purpose".into()))
             }
-            "newcommand" | "DeclareMathOperator" if built_in(name) => {
+            "newcommand" | "DeclareMathOperator" | "def" if built_in(name) => {
                 let help = "use \\renewcommand to replace it on purpose, or give your command another name";
                 return Err((format!("`\\{name}` is already a command"), help.into()));
             }
@@ -855,6 +860,7 @@ mod tests {
             (r"\norm{x}", r"\|x\|_{2}"),
             (r"\norm[\infty]{x}", r"\|x\|_{\infty}"),
             (r"\pair{a}{b}", r"\langle a, b\rangle"),
+            (r"2^\key{n}\kk", r"2^\key{n}{k+1}"),
             (r"\set{\set{a}}", r"\{ \{ a \} \}"),
             (r"\text{100% \{\N\}}", r"\text{100% \{\mathbb{N}\}}"),
         ] {
@@ -864,6 +870,18 @@ mod tests {
         }
         // Text that uses no macro is not touched.
         assert_eq!(expand(SET, "a  +  b % c"), "a  +  b % c");
+    }
+
+    /// `arity` has to agree with the parser, or a macro in an argument's
+    /// place would lose all but its first symbol.
+    #[test]
+    fn arity_matches_the_parser() {
+        for name in crate::math::symbols::STRUCTURE.iter().chain(["xspace", "quad", "alpha", "sin"].iter()) {
+            let takes = (0..4).find(|n| parse(&format!("\\{name}{}", "{a}".repeat(*n))).is_ok());
+            if let Some(n) = takes {
+                assert_eq!(arity(name), n, "\\{name}");
+            }
+        }
     }
 
     #[test]
@@ -938,6 +956,8 @@ mod tests {
             (r"\newcommand{\a}{x}\newcommand{\a}{y}", "defined twice"),
             (r"\renewcommand{\left}{x}", "cannot be redefined"),
             (r"\usepackage{tikz}", "not supported under macros:"),
+            (r"\def\ratio#1 #2{\frac{#1}{#2}}", "ends at some text"),
+            (r"\def\land{\lor}", "already a command"),
             (r"\let\a\b", "not supported under macros:"),
             ("hello", "does not define a macro"),
         ] {

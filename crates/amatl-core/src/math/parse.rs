@@ -29,7 +29,7 @@ pub fn parse(tex: &str) -> Result<Math, MathError> {
             _ => format!("unexpected `{c}` in formula"),
         }));
     }
-    Ok(Math { tex: tex.trim().to_string(), node })
+    Ok(Math { tex: trim(tex).to_string(), node })
 }
 
 struct Parser<'a> {
@@ -299,6 +299,9 @@ impl<'a> Parser<'a> {
             match c {
                 '\\' => {
                     self.bump();
+                }
+                '%' => {
+                    while self.bump().is_some_and(|c| c != '\n') {}
                 }
                 '{' => level += 1,
                 '}' => level -= 1,
@@ -948,6 +951,19 @@ pub(super) fn built_in(name: &str) -> bool {
     !matches!(parse(&format!("\\{name}")), Err(e) if unknown_command(&e).is_some())
 }
 
+/// The formula without space around it, except a space that a backslash
+/// before it makes part of the formula.
+fn trim(tex: &str) -> &str {
+    let t = tex.trim_start();
+    let end = t.trim_end().len();
+    let slashes = t[..end].bytes().rev().take_while(|b| *b == b'\\').count();
+    if slashes % 2 == 1 && end < t.len() {
+        &t[..end + t[end..].chars().next().unwrap().len_utf8()]
+    } else {
+        &t[..end]
+    }
+}
+
 fn is_empty(n: &Node) -> bool {
     matches!(n, Node::Row(v) if v.is_empty())
 }
@@ -1119,7 +1135,7 @@ mod tests {
             (r"p \Vdash q \nleq r \sqsubseteq s", "p ⊩ q ≰ r ⊑ s"),
             (r"A \twoheadrightarrow B \rightrightarrows C", "A ↠ B ⇉ C"),
             (r"a \not\vdash b \not\sqsubseteq c \not= d \not\to e", "a ⊬ b ⋢ c ≠ d ↛ e"),
-            (r"f \mathrel{R} g, A \xrightarrow[g]{f} B", "f R g, A →[f][g] B"),
+            (r"f \mathrel{R} g, A \xrightarrow[g]{f} B", "f R g, A →^f_g B"),
         ] {
             assert_eq!(parse(tex).unwrap().plain(), want, "{tex}");
         }

@@ -71,7 +71,7 @@ fn delim(t: &str) -> String {
 
 /// Signs that Typst spaces by another class than TeX does, so the class has
 /// to be written out. A test in amatl-render compares the two tables.
-pub const RECLASS: &str = "△◊⧫★▿▴▾√⊲⊳⊴⊵◯†‡&▵◂▸϶\\";
+pub const RECLASS: &str = "△◊⧫★▿▴▾√⊲⊳⊴⊵◯†‡&▵◂▸϶⋖⋗\\";
 
 fn class_name(c: Class) -> &'static str {
     match c {
@@ -124,7 +124,10 @@ fn node(n: &Node, s: &mut String, top: bool) {
                 // the arrow in {\uparrow}x, has to say so or Typst spaces it
                 // by its usual class.
                 let demoted = *class == Class::Ord && SYMBOLS.iter().any(|(_, t, c)| t == text && matches!(c, Class::Rel | Class::Bin));
-                if text == "|" || text == "‖" || ordinary_mark || demoted {
+                let bar = text == "|" || text == "‖";
+                if bar && *class != Class::Ord {
+                    s.push_str(&format!(" class(\"{}\", {body}) ", class_name(*class)));
+                } else if bar || ordinary_mark || demoted {
                     s.push_str(&format!(" class(\"normal\", {body}) "));
                 } else if text == ":" && *class == Class::Punct || text.chars().all(|c| RECLASS.contains(c)) {
                     s.push_str(&format!(" class(\"{}\", {body}) ", class_name(*class)));

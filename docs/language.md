@@ -238,8 +238,8 @@ Right.
 ```
 
 Options go in braces after the name. Values with spaces need quotes. Inside
-them write `\"` for a quote mark; other backslashes stay, so
-`title="The set $\N$"` works. An option a block does not take is an error
+them write `\"` for a quote mark. Every other backslash stays as written,
+so `title="The set $\N$"` works. An option a block does not take is an error
 that lists the ones it does.
 
 ### Abstract

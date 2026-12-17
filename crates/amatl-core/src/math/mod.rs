@@ -302,10 +302,11 @@ fn plain(n: &Node, s: &mut String) {
         }
         Node::Arrow { ch, over, under } => {
             *s += &format!(" {ch}");
-            for x in [over, under].into_iter().flatten() {
-                *s += "[";
-                plain(x, s);
-                *s += "]";
+            for (mark, x) in [("^", over), ("_", under)] {
+                if let Some(x) = x {
+                    *s += mark;
+                    group(x, s);
+                }
             }
             *s += " ";
         }

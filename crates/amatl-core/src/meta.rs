@@ -387,7 +387,8 @@ fn block(text: &str, range: &std::ops::Range<usize>, key: &str) -> Option<(Strin
         let start = pos;
         pos += line.len();
         match &mut found {
-            Some(_) if !line.trim().is_empty() && !line.starts_with([' ', '\t']) => break,
+            // YAML lets a comment sit at the margin inside the block.
+            Some(_) if !line.trim().is_empty() && !line.starts_with([' ', '\t', '#']) => break,
             Some((_, r)) => r.end = pos,
             None => {
                 if let Some(head) = line.strip_prefix(key).and_then(|l| l.trim_start().strip_prefix(':')) {
@@ -476,6 +477,7 @@ mod tests {
         for (line, tex, want) in [
             (r"\N: \mathbb{N}", r"\N", "ℕ"),
             (r"\N: \mathbb{N}  # the naturals", r"\N", "ℕ"),
+            ("# a comment at the margin\n  \\N: \\mathbb{N}", r"\N", "ℕ"),
             (r"\norm: \|#1\|", r"\norm{x}", "‖x‖"),
             (r"\set: '\{ #1 \}'", r"\set{x}", "{x}"),
             (r#"\set: "\\{ #1 \\}""#, r"\set{x}", "{x}"),
@@ -490,6 +492,7 @@ mod tests {
         }
         for (line, want) in [
             (r"\set: \{ #1 \}", "comment"),
+            ("# notation\n  \\no: \"\\neg\"", "escape"),
             (r"\id: #1", "comment"),
             (r"\abs: |#1|", "sign of its own"),
             (r#"\N: "\mathbb{N}""#, "not valid YAML"),
@@ -506,14 +509,17 @@ mod tests {
             (r"\f: \f x", "uses itself"),
         ] {
             // A use of the macro adds no second error.
-            let t = format!("---\nmacros:\n  {line}\n---\n$\\set x \\id x \\abs x \\N \\t$\n");
+            let key = line.split(':').next().unwrap().trim_matches('"');
+            let name: String = key.trim_start_matches('\\').chars().take_while(char::is_ascii_alphabetic).collect();
+            let t = format!("---\nmacros:\n  {line}\n---\n$\\{name} x$\n");
             let errs = crate::compile_errors(&t);
+            assert_eq!(errs.len(), 1, "{line}: {errs:?}");
             let d = &errs[0];
             assert!(d.message.contains(want), "{line}: {d:?}");
             let help = d.help.as_deref().unwrap_or("");
             assert!(d.code == "N207" || help.contains("single quotes"), "{line}: {d:?}");
             let at = d.span.clone().unwrap();
-            assert!(t[..at.start].lines().count() <= 3 && at.start >= 12, "{line}: {d:?}");
+            assert!(t[..at.start].lines().count() <= 4 && at.start >= 12, "{line}: {d:?}");
         }
         assert_eq!(crate::compile_errors("---\nmacros: {\\a: x}\n---\n$\\a$\n").len(), 1);
     }
