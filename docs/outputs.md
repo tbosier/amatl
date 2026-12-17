@@ -9,7 +9,7 @@ labels and references agree across all of them.
 | Feature | PDF | Web page | PowerPoint (decks) |
 |---|---|---|---|
 | Text, lists, links | yes | yes | yes, as editable text |
-| Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math, and equations inside callouts and theorems, as Office Math with a text fallback; math in tables as text with italic letters and raised or lowered scripts |
+| Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math, and equations inside callouts, theorems and lists, as Office Math with a text fallback (an equation that opens a list item is set at the left, after the number); math in tables as text with italic letters and raised or lowered scripts |
 | Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
 | Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table, image or animation inside one (or inside a quote or list) is left out, with warning N403 |
 | Tables | yes | yes | native tables |
