@@ -131,6 +131,10 @@ text, tables and shapes that anyone can edit. In the web version, press
 the arrow keys to move, `N` for speaker notes and `Escape` to see every
 slide at once.
 
+The speaker notes are inside `talk.html` and `talk.pptx`, where anyone you
+send them to can read them. To share a deck without them, add
+`notes: false` to the front matter and build again.
+
 ## 8. An animation
 
 An animation is a figure with frames. Copy `posterior_day3.csv`,

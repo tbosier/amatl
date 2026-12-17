@@ -20,12 +20,19 @@ labels and references agree across all of them.
 | Citations and bibliography | yes | yes | yes |
 | Animation | every frame, small and labeled (or the last, with `print=final`) | step, play and pause; arrow keys step frames on slides | one slide per frame, joined by Morph for `morph`, a cut for `none` and a fade otherwise; a keyed part of an equation moves with the whole equation |
 | Reveal | content shows | appears on the next arrow key, space or swipe | click-to-appear builds |
-| Speaker notes | left out | notes panel (`N` key) | PowerPoint speaker notes |
+| Speaker notes | left out | notes panel (`N` key), left out with `notes: false` | PowerPoint speaker notes, left out with `notes: false` |
 | Table of contents | yes | yes | no |
 
 The web page is one file with its fonts and images inside. It makes no
 network requests, and its Content-Security-Policy allows only its own
 script. It works from a USB stick or an email attachment.
+
+## Before you share a deck
+
+Speaker notes are stored inside the web page and the PowerPoint file, and
+anyone who has either file can read them. Put `notes: false` in the front
+matter and build again to leave them out of both. This is a setting in the
+document and not a build flag, so every later build and preview keeps to it.
 
 ## Fonts
 

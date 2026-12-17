@@ -790,7 +790,12 @@ impl W<'_> {
                 o += "</section>\n";
             }
         }
-        o += "</main>\n<div class=\"notes-panel\" aria-live=\"polite\" aria-label=\"Speaker notes\"></div>\n<nav class=\"deckbar\" aria-label=\"Deck controls\"><button class=\"mode\" type=\"button\">All slides</button><button class=\"shownotes\" type=\"button\" aria-pressed=\"false\">Notes</button></nav>\n";
+        let (panel, button) = if doc.meta.notes {
+            ("<div class=\"notes-panel\" aria-live=\"polite\" aria-label=\"Speaker notes\"></div>\n", "<button class=\"shownotes\" type=\"button\" aria-pressed=\"false\">Notes</button>")
+        } else {
+            ("", "")
+        };
+        let _ = writeln!(o, "</main>\n{panel}<nav class=\"deckbar\" aria-label=\"Deck controls\"><button class=\"mode\" type=\"button\">All slides</button>{button}</nav>");
         let fns = self.endnotes();
         if !fns.is_empty() {
             o += &fns.replace("class=\"notes\"", "class=\"notes doc\"");

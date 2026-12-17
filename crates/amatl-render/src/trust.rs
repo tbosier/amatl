@@ -71,3 +71,28 @@ fn columns_dropped_by_default_stay_out_too() {
     let doc = clean("---\nkind: deck\n---\n\n# One\n\n::: chart {data=d.csv x=x series=s}\n:::\n", files);
     assert_eq!(holding(&doc, "SECRETCOL"), Vec::<String>::new());
 }
+
+const TALK: &str = "---\nkind: deck\ntitle: T\nbibliography: refs.bib\n---\n\n# One\n\nShown.\n\n::: notes\nSECRETNOTE with a source [@mackay2003].\n\n- SECRETITEM\n:::\n\n---\n\n# Two\n\n:::: note\n::: reveal\nLater.\n:::\n::: notes\nSECRETNESTED\n:::\n::::\n";
+const BIB: &[(&str, &str)] = &[("refs.bib", "@book{mackay2003, author={MacKay, David}, title={Information Theory}, year={2003}, publisher={CUP}}")];
+
+#[test]
+fn notes_travel_in_the_files_unless_turned_off() {
+    let on = clean(TALK, BIB);
+    for s in ["SECRETNOTE", "SECRETITEM", "SECRETNESTED"] {
+        let at = holding(&on, s);
+        assert!(at.contains(&"html".to_string()), "{s}: {at:?}");
+        // In PowerPoint they are in the notes, and nowhere on a slide.
+        assert!(at.iter().all(|n| n == "html" || n.starts_with("pptx/ppt/notesSlides/")) && at.len() > 1, "{s}: {at:?}");
+    }
+    let off = clean(&TALK.replace("kind: deck", "kind: deck\nnotes: false"), BIB);
+    for s in ["SECRET", "MacKay"] {
+        assert_eq!(holding(&off, s), Vec::<String>::new());
+    }
+    let (pptx, _) = crate::pptx::pptx(&off).unwrap();
+    assert!(unzip(&pptx).keys().all(|k| !k.contains("notes")));
+    let h = crate::html::render(&off);
+    for part in ["<template class=\"slide-notes-src\"", "<details class=\"slide-notes\"", "class=\"notes-panel\"", "class=\"shownotes\""] {
+        assert!(!h.contains(part), "{part}");
+        assert!(crate::html::render(&on).contains(part), "{part}");
+    }
+}

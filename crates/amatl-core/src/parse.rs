@@ -1174,16 +1174,37 @@ impl<'a> Parser<'a> {
                 }
             }
             let mut notes = vec![];
-            blocks.retain(|b| match &b.kind {
-                BlockKind::Notes(n) => {
-                    notes.extend(n.clone());
-                    false
-                }
-                _ => true,
-            });
+            take_notes(&mut blocks, &mut notes);
+            // Dropped here, before anything is numbered or cited, so that no
+            // output can carry them and no reference list hints at them.
+            if !self.meta.notes {
+                notes.clear();
+            }
             slides.push(Slide { title, layout, blocks, notes, span: start..end, id, number: 0 });
         }
         slides
+    }
+}
+
+/// Move speaker notes out of a slide's blocks, however deep they sit, so
+/// they are never lost and never shown to the audience.
+fn take_notes(blocks: &mut Vec<Block>, notes: &mut Vec<Block>) {
+    for mut b in std::mem::take(blocks) {
+        match &mut b.kind {
+            BlockKind::Notes(n) => {
+                let mut inner = vec![];
+                take_notes(n, &mut inner);
+                notes.append(n);
+                notes.append(&mut inner);
+                continue;
+            }
+            BlockKind::Quote(v) | BlockKind::Abstract(v) | BlockKind::Reveal(v) => take_notes(v, notes),
+            BlockKind::Theorem { body, .. } | BlockKind::Callout { body, .. } | BlockKind::Figure { body, .. } => take_notes(body, notes),
+            BlockKind::Columns { cols, .. } => cols.iter_mut().for_each(|c| take_notes(c, notes)),
+            BlockKind::Animation { frames, .. } => frames.iter_mut().for_each(|f| take_notes(&mut f.blocks, notes)),
+            _ => {}
+        }
+        blocks.push(b);
     }
 }
 

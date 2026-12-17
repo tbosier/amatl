@@ -147,7 +147,7 @@
     render(false);
   }
   toggle.addEventListener("click", () => mode(!deck.classList.contains("present")));
-  notesBtn.addEventListener("click", () => { notes.classList.toggle("open"); notesBtn.setAttribute("aria-pressed", notes.classList.contains("open")); });
+  notesBtn?.addEventListener("click", () => { notes.classList.toggle("open"); notesBtn.setAttribute("aria-pressed", notes.classList.contains("open")); });
   document.addEventListener("keydown", e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input,textarea,select")) return;
     if (!deck.classList.contains("present")) { if (e.key === "p" || e.key === "P") mode(true); return; }
@@ -156,7 +156,7 @@
     else if (["ArrowLeft", "PageUp", "Backspace"].includes(k)) { go(-1); e.preventDefault(); }
     else if (k === "Home") { s = 0; step = 0; render(false); }
     else if (k === "End") { s = slides.length - 1; step = steps(slides[s]).length; render(false); }
-    else if (k === "n" || k === "N") notesBtn.click();
+    else if (k === "n" || k === "N") notesBtn?.click();
     else if (k === "Escape") mode(false);
     else if (k === "f" || k === "F") { if (!document.fullscreenElement) root.requestFullscreen?.(); else document.exitFullscreen?.(); }
   });

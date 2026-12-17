@@ -55,6 +55,8 @@ pub struct Meta {
     pub citation_style: String,
     pub four_by_three: bool,
     pub pptx_safe_fonts: bool,
+    /// False leaves speaker notes out of every output.
+    pub notes: bool,
     pub keywords: Vec<String>,
 }
 
@@ -86,6 +88,7 @@ impl Default for Meta {
             citation_style: "author-date".into(),
             four_by_three: false,
             pptx_safe_fonts: false,
+            notes: true,
             keywords: vec![],
         }
     }
@@ -93,7 +96,7 @@ impl Default for Meta {
 
 const KEYS: &[&str] = &[
     "title", "subtitle", "author", "date", "language", "kind", "theme", "ink", "page", "numbering", "toc", "cover",
-    "title-slide", "bibliography", "citation-style", "aspect", "pptx-fonts", "keywords",
+    "title-slide", "bibliography", "citation-style", "aspect", "pptx-fonts", "notes", "keywords",
 ];
 
 /// Split `---` front matter from the body. Returns (yaml range, body offset).
@@ -265,6 +268,7 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
             "toc" => m.toc = flag!(),
             "cover" => m.cover = flag!(),
             "title-slide" => m.title_slide = flag!(),
+            "notes" => m.notes = flag!(),
             "bibliography" => m.bibliography = Some(text!()),
             "citation-style" => {
                 let t = text!();

@@ -38,6 +38,7 @@ bibliography: refs.bib
 | `aspect` (decks) | `"16:9"` or `"4:3"`, with the quotes | `"16:9"` |
 | `title-slide` (decks) | `true`, `false` | `true` |
 | `pptx-fonts` (decks) | `theme` (the bundled fonts) or `safe` (Arial, Georgia, Courier New) | `theme` |
+| `notes` (decks) | `true`, `false`: whether speaker notes go into the files | `true` |
 
 Papers, books and notes default to `monograph`, reports to `executive`, and
 decks to `lecture`. A custom `ink` must reach 4.5:1 contrast on the page, or
@@ -302,6 +303,12 @@ get cuts instead of motion. An animation holds at most 60 frames.
 `::: reveal` content appears on the next step: an arrow key, space or a
 swipe in the web deck, a click in PowerPoint. `::: notes` holds speaker
 notes, which show in the web deck's notes panel and in PowerPoint's notes.
+
+**Speaker notes travel inside the file.** Anyone you send the web page or
+the PowerPoint file to can read them. Before you share a deck, put
+`notes: false` in its front matter and build again. The notes stay in your
+source and are left out of every output, along with any source that only
+the notes cite. The PDF never holds notes.
 
 ### Appendix
 
