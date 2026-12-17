@@ -284,9 +284,14 @@ fn fence_len(line: &str) -> Option<usize> {
     (n >= 3).then_some(n)
 }
 
-/// Where the text of a list item starts on its first line, past the marker
-/// (or markers, as in `- 1. text`). None when the line starts no item.
-fn item_text(line: &str) -> Option<usize> {
+/// The column a line's text reaches, with tab stops every four columns.
+fn columns(s: &str) -> usize {
+    s.chars().fold(0, |n, c| if c == '\t' { n / 4 * 4 + 4 } else { n + 1 })
+}
+
+/// Where a list item's marker (or markers, as in `- 1. text`) ends on its
+/// first line, and where its text starts. None when the line starts no item.
+fn item_text(line: &str) -> Option<(usize, usize)> {
     let b = line.as_bytes();
     let blank = |i: usize| b.get(i).is_some_and(|c| *c == b' ' || *c == b'\t');
     let mut at = None;
@@ -295,8 +300,8 @@ fn item_text(line: &str) -> Option<usize> {
         while blank(i) {
             i += 1;
         }
-        if at.is_some() {
-            at = Some(i);
+        if let Some((_, text)) = &mut at {
+            *text = i;
         }
         let digits = b[i..].iter().take(9).take_while(|c| c.is_ascii_digit()).count();
         let end = match b.get(i + digits) {
@@ -307,7 +312,7 @@ fn item_text(line: &str) -> Option<usize> {
         if !blank(end) {
             return at;
         }
-        at = Some(end);
+        at = Some((end, end));
         i = end;
     }
 }
@@ -339,11 +344,11 @@ impl<'a> Parser<'a> {
         let mut md_start = from;
         let mut prev_blank = true;
         let mut code: Option<(char, usize)> = None;
-        // Where the text of the last list began, if one began since md_start,
-        // and a code block inside it that is indented too far to be one
-        // outside a list.
-        let mut list: Option<usize> = None;
-        let mut list_code: Option<(char, usize)> = None;
+        // The last list item, if it began since md_start: where, and the
+        // column of its text. Then a code block inside it that is indented
+        // too far to be one outside a list, with the column that ends it.
+        let mut list: Option<(usize, usize)> = None;
+        let mut list_code: Option<(char, usize, usize)> = None;
         let flush = |out: &mut Vec<Raw>, a: usize, b: usize| {
             if text[a..b].trim().is_empty() {
                 return;
@@ -365,9 +370,10 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let lead = line.len() - line.trim_start().len();
-            if let Some((c, n)) = list_code {
-                // A line at the margin ends the item and the code in it.
-                if lead > 0 || trimmed.is_empty() {
+            let column = columns(&line[..lead]);
+            if let Some((c, n, edge)) = list_code {
+                // A line left of the item's text ends the item and its code.
+                if column >= edge || trimmed.is_empty() {
                     if code_fence(trimmed).is_some_and(|(c2, n2)| c2 == c && n2 >= n && trimmed.trim_start_matches(c).is_empty()) {
                         list_code = None;
                     }
@@ -377,21 +383,21 @@ impl<'a> Parser<'a> {
                 }
                 list_code = None;
             }
-            if let Some(cf) = code_fence(line) {
-                code = Some(cf);
-                pos = end;
-                prev_blank = false;
-                continue;
-            }
             let item = item_text(line);
-            if item.is_some() {
-                list = Some(pos);
+            if let Some((marker, text)) = item {
+                // Text far from its marker is indented code, one column in.
+                let (from, to) = (columns(&line[..marker]), columns(&line[..text]));
+                list = Some((pos, if to - from > 4 { from + 1 } else { to }));
+            } else if prev_blank && lead == 0 && !trimmed.is_empty() {
+                list = None;
             }
-            let in_list = list.is_some_and(|l| l >= md_start);
-            let text_at = item.unwrap_or(lead);
-            if in_list && text_at > 0 {
-                if let Some(cf) = code_fence(line[text_at..].trim_end()).filter(|(c, n)| *c == '~' || !line[text_at + n..].contains('`')) {
-                    list_code = Some(cf);
+            let content = list.filter(|l| l.0 >= md_start).map(|l| l.1);
+            let text_at = item.map_or(lead, |i| i.1);
+            if let Some(content) = content.filter(|_| text_at > 0) {
+                let column = columns(&line[..text_at]);
+                let fence = code_fence(line[text_at..].trim_end()).filter(|(c, n)| *c == '~' || !line[text_at + n..].contains('`'));
+                if let Some((c, n)) = fence.filter(|_| column < content + 4 && (column >= content || lead > 3)) {
+                    list_code = Some((c, n, content.min(column)));
                     pos = end;
                     prev_blank = false;
                     continue;
@@ -403,6 +409,12 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                 }
+            }
+            if let Some(cf) = code_fence(line) {
+                code = Some(cf);
+                pos = end;
+                prev_blank = false;
+                continue;
             }
             // Footnote definitions are lifted out wherever they sit.
             if depth == 0 && line.starts_with("[^") {
@@ -1623,6 +1635,9 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
                     out.push(Block { span, id: None, kind: BlockKind::Quote(b) });
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
+                    if matches!(kind, md::CodeBlockKind::Indented) {
+                        self.stray_block(range.start);
+                    }
                     let lang = match kind {
                         md::CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
                         md::CodeBlockKind::Indented => String::new(),
@@ -1805,6 +1820,25 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
         merge_text(out)
     }
 
+    /// Warn about `::: name` that Markdown reads as text, because it is
+    /// indented or quoted. Notes written so would be shown to the audience.
+    fn stray_block(&mut self, at: usize) {
+        let word = self.src[at..].trim_start_matches(':').trim_start_matches([' ', '\t']);
+        let colons = self.src.len() - at - self.src[at..].trim_start_matches(':').len();
+        if colons < 3 || self.in_ref || !word.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return;
+        }
+        let starts_line = self.src[..at].chars().rev().take_while(|c| *c != '\n').take(200).all(|c| " \t>-+*.)".contains(c) || c.is_ascii_digit());
+        if starts_line {
+            let len = self.src[at..].lines().next().unwrap_or("").trim_end().len();
+            self.p.diags.push(
+                Diagnostic::warning("N126", "this `:::` line is printed as typed, and so is the block it was meant to open")
+                    .at(self.span(&(at..at + len)))
+                    .help("start the line at the left margin, outside lists and quotes"),
+            );
+        }
+    }
+
     /// Warn about `@fig:x` written without brackets: Pandoc readers expect
     /// it to work, but here only `[@fig:x]` is a reference, and the bare
     /// form would print as typed.
@@ -1856,6 +1890,7 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
         match ev {
             Event::Text(t) => {
                 self.bare_refs(range);
+                self.stray_block(range.start);
                 // Dollars that open nothing arrive one at a time.
                 let at = range.start;
                 if self.src[at..].starts_with("$$") && !self.src[..at].ends_with(['$', '\\']) {

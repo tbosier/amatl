@@ -208,7 +208,8 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
         }
         // Read from the source: in double quotes, YAML itself takes the
         // backslash of `\alpha` for an escape.
-        if matches!(key, "title" | "subtitle") && crate::parse::has_math(&text[span.clone()]) {
+        let math = || text.get(span.clone()).is_some_and(crate::parse::has_math) || v.as_str().is_some_and(crate::parse::has_math);
+        if matches!(key, "title" | "subtitle") && math() {
             diags.push(
                 Diagnostic::warning("N125", format!("math in `{key}` prints as typed"))
                     .at(span.clone())

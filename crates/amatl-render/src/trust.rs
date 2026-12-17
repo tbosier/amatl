@@ -262,3 +262,33 @@ fn references_that_cannot_print_in_full_are_errors() {
     let (_, diags) = compile("::: theorem {#thm:a}\nT\n:::\n\nSo [see @thm:a].\n", &[]);
     assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["N123"]);
 }
+
+/// Notes are found wherever they are read as notes, and where Markdown reads
+/// them as text, the author is told.
+#[test]
+fn notes_never_slip_out_unannounced() {
+    let head = "---\nkind: deck\nnotes: false\n---\n\n# S\n\n";
+    for before in ["", "- a\n\n", "- ```\n  code\n\n", "-     ```\n\n", "1. ```\n   code\n\n", "- a\n\n  ```\n  code\n\n", "- a\n\nAfter\n\n    ```\n\n"] {
+        let t = format!("{head}{before} ::: notes\n SENTINEL\n :::\n");
+        let found = holding(&compile(&t, &[]).0, "SENTINEL");
+        assert!(found.is_empty(), "{before:?}: {found:?}");
+    }
+    for (open, rest) in [("    ", "    "), ("> ", "> "), ("- a\n\n      ", "      "), ("> - ", ">   ")] {
+        let t = format!("{head}{open}::: notes\n{rest}SENTINEL\n{rest}:::\n");
+        let (_, diags) = compile(&t, &[]);
+        assert_eq!(pointed(&t, &diags), [("N126", "::: notes")], "{open:?}");
+    }
+    // Amatl source shown in a code block is fine, and so are plain colons.
+    clean(&format!("{head}```\n::: notes\n```\n\n- ```\n  ::: notes\n  ```\n- a ::: notes\n\n ```\nx\n::: notes\n ```\n"), &[]);
+}
+
+#[test]
+fn front_matter_math_is_found_past_odd_keys() {
+    for t in ["---\n\u{e9}: 1\n\"title\": $x^2$\n---\n\nA\n", "---\n\u{65e5}: 1\ntitle: |\n  \u{65e5} $x^2$\n---\n\nA\n"] {
+        let (_, diags) = compile(t, &[]);
+        assert!(diags.iter().any(|d| d.code == "N125"), "{diags:?}");
+        for d in &diags {
+            d.render("a.md", t);
+        }
+    }
+}
