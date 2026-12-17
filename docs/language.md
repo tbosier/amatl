@@ -178,13 +178,14 @@ option a block does not take is an error that lists the ones it does.
 
 Inside quotes, write `\"` for a quote and `\\` for a backslash. Any other
 backslash is an ordinary character, so TeX needs no extra ones:
-`title="On $\alpha$"`.
+`title="On $\alpha$"` works as typed, and so does `$\\alpha$`. A TeX row
+break takes four: `$\begin{matrix} a \\\\ b \end{matrix}$`.
 
 The `title` of a theorem or a callout and every `caption` may hold math and
-emphasis, and `\\` inside math there is the TeX row break. Other text
-options, such as a chart's `title` and `y-label`, are plain text, and so
-are diagram labels and the `title` in the front matter. Math in one of
-those prints as typed, with a warning.
+emphasis. Other text options, such as a chart's `title` and `y-label`, are
+plain text, and so are diagram labels and the `title` in the front matter.
+Math in one of those prints as typed. `amatl check` warns when it is
+plainly a formula, as in `$x^2$` or `$\alpha$`.
 
 ### Abstract
 
@@ -241,9 +242,10 @@ The data come from `data=` (a CSV file) or from one Markdown table inside
 the block. The other text inside is the caption.
 
 The web page prints the plotted numbers in a "Data" table under the chart.
-Only the columns you name in `x`, `y`, `series`, `low` and `high` go into
-it, or into any other output. If you leave out `y`, the chart plots the
-other columns, so name them when a file holds something private.
+Only the columns the chart plots go into it, or into any other output. If
+you leave out `x`, the chart takes the first column, and if you leave out
+`y`, it takes the columns after that. Name them when a file holds something
+private.
 
 | Option | Meaning |
 |---|---|

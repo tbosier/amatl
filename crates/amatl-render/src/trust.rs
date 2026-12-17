@@ -122,7 +122,7 @@ fn pointed<'a>(t: &'a str, diags: &[Diagnostic]) -> Vec<(&'static str, &'a str)>
 
 #[test]
 fn quoted_options_keep_their_backslashes() {
-    let t = "::: theorem {title=\"é \\\"On\\\" $\\alpha$ and $\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}$\"}\nT\n:::\n\n::: note {title=\"1. C:\\dir, 50\\% and \\\\\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"At $\\beta$\" alt=\"a\\b \\\\ \\\"c\\\"\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n";
+    let t = "::: theorem {title=\"é \\\"On\\\" $\\alpha$ and $\\begin{pmatrix} 1 \\\\\\\\ 2 \\end{pmatrix}$ and $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n\n::: note {title=\"1. C:\\dir, 50\\% and \\\\\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"At $\\beta$\" alt=\"a\\b \\\\ \\\"c\\\"\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n";
     let doc = clean(t, &[]);
     let p = page_text(&doc);
     for want in ["é “On” ", "α", "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}", "1. C:\\dir, 50% and \\", "β", "a\\b \\ \"c\""] {
@@ -160,9 +160,11 @@ fn display_math_stays_in_its_list_item() {
             assert_eq!(h.matches("<ol>").count(), 1, "one list");
             assert!(!h.contains("<ol start"), "the list must not restart");
             let list = &h[h.find("<ol>").unwrap()..h.find("</ol>").unwrap()];
-            for id in ["eq:two", "eq:three", "eq:nested"] {
-                assert!(list.contains(&format!("<div class=\"eq\" id=\"{id}\">")), "{id}");
-            }
+            // Each equation sits in its own item, after that item's text.
+            let items: Vec<&str> = list.split("<li>").collect();
+            assert!(items[2].starts_with("<p>Second:</p>\n<div class=\"eq\" id=\"eq:two\">"), "{}", items[2]);
+            assert!(items[3].starts_with("<div class=\"eq\" id=\"eq:three\">"), "{}", items[3]);
+            assert!(items[4].contains("<p>nested</p>\n<div class=\"eq\" id=\"eq:nested\">"), "{}", items[4]);
             assert!(page_text(&doc).contains("by Equation (1), Equation (2) and Equation (3)."));
             let (pdf, _, _) = crate::pdf::source(&doc);
             assert_eq!(pdf.matches("#enum(").count(), 1, "{pdf}");
@@ -176,7 +178,7 @@ fn display_math_stays_in_its_list_item() {
                 for n in 1..=4 {
                     assert!(s.contains(&format!("type=\"arabicPeriod\" startAt=\"{n}\"")), "item {n}");
                 }
-                assert!(!s.contains('\u{e000}') && s.contains("<m:oMathPara"));
+                assert!(!s.contains('\u{e000}') && s.matches("<m:oMathPara").count() >= 3);
                 assert!(s.split("<a:p>").all(|p| !(p.contains("algn=\"ctr\"") && p.contains("buAutoNum"))), "a number moved to the middle");
                 // The theorem's name stands before the list, not in item 1.
                 if !open.is_empty() {
@@ -291,4 +293,44 @@ fn front_matter_math_is_found_past_odd_keys() {
             d.render("a.md", t);
         }
     }
+}
+
+/// What a hostile reader of this branch found, kept found.
+#[test]
+fn review_cases_stay_fixed() {
+    // Five spaces is code too, and notes in it are shown.
+    for t in ["---\nkind: deck\nnotes: false\n---\n\n# S\n\n     ::: notes\n     PRIVATE\n     :::\n", "---\nkind: deck\n---\n\n# S\n\n    code\n    ::: notes\n"] {
+        let (_, diags) = compile(t, &[]);
+        assert_eq!(pointed(t, &diags), [("N126", "::: notes")], "{t}");
+    }
+    // `\\` in a quoted value is one backslash, in math too.
+    let doc = clean("::: theorem {title=\"Rate $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n", &[]);
+    let h = crate::html::render(&doc);
+    assert!(h.contains("<mo>%</mo>") || h.contains(">%<"), "{h}");
+    assert!(h.contains("\u{3b1}"));
+    // Code with a fence indented inside it stays code.
+    clean("- Example\n\n  ```text\n      ```\n  ::: note\n  $$ \\nope $$\n  ```\n", &[]);
+    // A label on an item with nothing after its marker.
+    let doc = clean("1.\n   $$ x $$ {#eq:x}\n2. See [@eq:x].\n", &[]);
+    let h = crate::html::render(&doc);
+    assert_eq!(h.matches("<ol>").count(), 1);
+    // Notes inside notes keep their order.
+    let doc = clean("---\nkind: deck\n---\n\n# S\n\n:::: notes\nFirst.\n::: notes\nSecond.\n:::\nThird.\n::::\n", &[]);
+    let n = format!("{:?}", doc.slides[0].notes);
+    let at = |w: &str| n.find(w).unwrap();
+    assert!(at("First") < at("Second") && at("Second") < at("Third"), "{n}");
+    // Two groups in a row, and a group after a star, are errors.
+    for t in ["[@thm:a, (1)][@thm:a, (2)]", "[Words][@thm:a, (3)]", "**[@thm:a, [4]]**"] {
+        let (_, diags) = compile(&format!("::: theorem {{#thm:a}}\nT\n:::\n\n{t}\n"), &[]);
+        assert!(diags.iter().any(|d| d.code == "N104"), "{t}: {diags:?}");
+    }
+    // Errors in quoted math point at the command.
+    let t = "A.[^n]\n\n[^n]: > $$\n    > \\nope\n    > $$\n\n> $$\n> x + \\bad\n> $$\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags), [("N302", "\\nope"), ("N302", "\\bad")]);
+    // Front matter: the right line, and comments are not values.
+    let t = "---\nkind: deck\ntitle-slide: false\ntitle: $x^2$\n---\n\n# S\n\nA\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags), [("N125", "title: $x^2$")]);
+    clean("---\ntitle: Good # $x^2$\n---\n\nA\n", &[]);
 }

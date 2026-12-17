@@ -395,10 +395,8 @@ impl<'a> Deck<'a> {
                         p.indent = -step;
                         // Centered, an equation would carry its item's
                         // number along to the middle of the slide.
-                        if let Some(m) = p.math.take() {
+                        if p.math.is_some() {
                             p.align = Al::L;
-                            p.mar_l = mar + step;
-                            p.runs.push(Run { math: Some(m), ..self.base() });
                         }
                         p.before = if k == 0 { size * 0.45 } else { size * 0.3 };
                         first = false;

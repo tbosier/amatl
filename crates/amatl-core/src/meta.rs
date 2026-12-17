@@ -124,7 +124,9 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
     let locate = |key: &str| -> std::ops::Range<usize> {
         let mut pos = range.start;
         for line in yaml.split_inclusive('\n') {
-            if line.trim_start().starts_with(key) {
+            let t = line.trim_start();
+            let k = t.strip_prefix(['"', '\'']).unwrap_or(t);
+            if k.strip_prefix(key).is_some_and(|r| r.trim_start_matches(['"', '\'']).trim_start().starts_with(':')) {
                 let lead = line.len() - line.trim_start().len();
                 return pos + lead..pos + line.trim_end().len();
             }
@@ -208,7 +210,10 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
         }
         // Read from the source: in double quotes, YAML itself takes the
         // backslash of `\alpha` for an escape.
-        let math = || text.get(span.clone()).is_some_and(crate::parse::has_math) || v.as_str().is_some_and(crate::parse::has_math);
+        let raw = text.get(span.clone()).and_then(|l| l.split_once(':')).map_or("", |l| l.1);
+        // A comment is not part of the value, unless the value is quoted.
+        let raw = if raw.contains(['"', '\'']) { raw } else { raw.split(" #").next().unwrap_or("") };
+        let math = || crate::parse::has_math(raw) || v.as_str().is_some_and(crate::parse::has_math);
         if matches!(key, "title" | "subtitle") && math() {
             diags.push(
                 Diagnostic::warning("N125", format!("math in `{key}` prints as typed"))

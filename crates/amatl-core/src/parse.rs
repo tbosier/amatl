@@ -52,9 +52,8 @@ pub struct Attr {
     /// other backslash is itself.
     pub value: String,
     pub span: Span,
-    /// The value as Markdown source, for titles and captions. Only `\"` is
-    /// undone here: Markdown reads the other backslashes, and TeX needs both
-    /// of the ones in `\\`.
+    /// The value as Markdown source, for titles and captions. It is `value`,
+    /// with a map back to the file.
     md: String,
     origin: Origin,
 }
@@ -136,8 +135,9 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
                             i += 1;
                         }
                         ('\\', Some(b'\\')) => {
+                            origin.piece(md.len(), at(i));
                             v.push('\\');
-                            md.push_str("\\\\");
+                            md.push('\\');
                             i += 1;
                         }
                         ('"', _) => {
@@ -309,6 +309,9 @@ fn item_text(line: &str) -> Option<(usize, usize)> {
             Some(b'.' | b')') if digits > 0 => i + digits + 1,
             _ => return at,
         };
+        if matches!(b.get(end), None | Some(b'\n' | b'\r')) {
+            return Some((end, end));
+        }
         if !blank(end) {
             return at;
         }
@@ -374,7 +377,8 @@ impl<'a> Parser<'a> {
             if let Some((c, n, edge)) = list_code {
                 // A line left of the item's text ends the item and its code.
                 if column >= edge || trimmed.is_empty() {
-                    if code_fence(trimmed).is_some_and(|(c2, n2)| c2 == c && n2 >= n && trimmed.trim_start_matches(c).is_empty()) {
+                    let closes = column < edge + 4 && code_fence(trimmed).is_some_and(|(c2, n2)| c2 == c && n2 >= n && trimmed.trim_start_matches(c).is_empty());
+                    if closes {
                         list_code = None;
                     }
                     prev_blank = trimmed.is_empty();
@@ -387,7 +391,7 @@ impl<'a> Parser<'a> {
             if let Some((marker, text)) = item {
                 // Text far from its marker is indented code, one column in.
                 let (from, to) = (columns(&line[..marker]), columns(&line[..text]));
-                list = Some((pos, if to - from > 4 { from + 1 } else { to }));
+                list = Some((pos, if to - from > 4 || to == from { from + 1 } else { to }));
             } else if prev_blank && lead == 0 && !trimmed.is_empty() {
                 list = None;
             }
@@ -802,7 +806,8 @@ impl<'a> Parser<'a> {
         }
         // These values are drawn or read out as plain text.
         if matches!(name.as_str(), "chart" | "diagram" | "animation" | "figure") {
-            for a in attrs.list.iter().filter(|a| matches!(a.key.as_str(), "title" | "x-label" | "y-label" | "unit" | "hline" | "vline" | "alt")) {
+            let alt = name != "diagram";
+            for a in attrs.list.iter().filter(|a| matches!(a.key.as_str(), "title" | "x-label" | "y-label" | "unit" | "hline" | "vline") || alt && a.key == "alt") {
                 self.plain_only(&a.key, &a.value, a.span.clone());
             }
         }
@@ -1450,15 +1455,18 @@ impl<'a> Parser<'a> {
 }
 
 /// Move speaker notes out of a slide's blocks, however deep they sit, so
-/// they are never lost and never shown to the audience.
+/// they are never shown to the audience.
 fn take_notes(blocks: &mut Vec<Block>, notes: &mut Vec<Block>) {
     for mut b in std::mem::take(blocks) {
         match &mut b.kind {
             BlockKind::Notes(n) => {
-                let mut inner = vec![];
-                take_notes(n, &mut inner);
-                notes.append(n);
-                notes.append(&mut inner);
+                // Notes inside notes keep their place among the rest.
+                for b in std::mem::take(n) {
+                    match b.kind {
+                        BlockKind::Notes(_) => take_notes(&mut vec![b], notes),
+                        _ => notes.push(b),
+                    }
+                }
                 continue;
             }
             BlockKind::Quote(v) | BlockKind::Abstract(v) | BlockKind::Reveal(v) => take_notes(v, notes),
@@ -1580,7 +1588,20 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
         }
         let origin = self.origin;
         let tex_at = range.start + 2;
-        Some(self.p.equation(t, &|i| origin.at(tex_at + i), attrs.as_ref(), origin.span(&(range.start..end))))
+        // Markdown hands over the TeX without the `>` and indents it took
+        // off each line. Walk both to find where each byte came from.
+        let src = &self.src[tex_at.min(range.end)..range.end];
+        let mut map = Vec::with_capacity(t.len() + 1);
+        let mut j = 0;
+        for c in t.chars() {
+            while j < src.len() && !src[j..].starts_with(c) {
+                j += src[j..].chars().next().map_or(1, char::len_utf8);
+            }
+            map.extend((0..c.len_utf8()).map(|k| j + k));
+            j = (j + c.len_utf8()).min(src.len());
+        }
+        map.push(j);
+        Some(self.p.equation(t, &|i| origin.at(tex_at + map.get(i).copied().unwrap_or(i)), attrs.as_ref(), origin.span(&(range.start..end))))
     }
 
     /// The rest of a paragraph, with display math as blocks of its own.
@@ -1636,7 +1657,11 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
                     if matches!(kind, md::CodeBlockKind::Indented) {
-                        self.stray_block(range.start);
+                        let mut at = range.start;
+                        for l in self.src[range.clone()].split_inclusive('\n') {
+                            self.stray_block(at + l.len() - l.trim_start().len());
+                            at += l.len();
+                        }
                     }
                     let lang = match kind {
                         md::CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
@@ -1855,7 +1880,7 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
             // `[see @fig:x]` is not a group: one starts with its @ or with -@.
             let bracket = head.strip_suffix('[').filter(|h| !h.ends_with('\\'));
             let head = bracket.unwrap_or(head);
-            if head.chars().next_back().is_some_and(|c| !(c.is_whitespace() || c == '(')) {
+            if bracket.is_none() && head.chars().next_back().is_some_and(|c| !(c.is_whitespace() || c == '(')) {
                 continue;
             }
             let rest = &raw[at + 1..];
@@ -1947,7 +1972,15 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
             Event::Start(Tag::Emphasis) => vec![Inline::Emph(self.inlines(TagEnd::Emphasis))],
             Event::Start(Tag::Strong) => vec![Inline::Strong(self.inlines(TagEnd::Strong))],
             Event::Start(Tag::Strikethrough) => vec![Inline::Strike(self.inlines(TagEnd::Strikethrough))],
-            Event::Start(Tag::Link { dest_url, .. }) => {
+            Event::Start(Tag::Link { dest_url, link_type, .. }) => {
+                // `[a][@thm:x]` is one link to Markdown, and `[a]` its text.
+                if dest_url.starts_with("amatl-ref:") && !matches!(link_type, md::LinkType::ShortcutUnknown) {
+                    self.p.diags.push(
+                        Diagnostic::error("N104", "two bracket groups in a row read as one link, and the first would be lost")
+                            .at(span.clone())
+                            .help("put a space or a word between them: [@thm:a] and [@thm:b], or [@thm:a; @thm:b]"),
+                    );
+                }
                 let outer = self.in_ref;
                 self.in_ref |= dest_url.starts_with("amatl-ref:");
                 let body = self.inlines(TagEnd::Link);
