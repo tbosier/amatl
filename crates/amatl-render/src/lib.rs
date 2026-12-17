@@ -6,6 +6,9 @@ mod plan;
 pub mod pptx;
 
 #[cfg(test)]
+mod trust;
+
+#[cfg(test)]
 mod tests {
     use amatl_core::assets::NoFiles;
     use amatl_core::Diags;
@@ -48,7 +51,7 @@ mod tests {
         assert!(h.contains(&format!("'sha256-{hash}'")));
     }
 
-    fn unzip(b: &[u8]) -> std::collections::BTreeMap<String, String> {
+    pub fn unzip(b: &[u8]) -> std::collections::BTreeMap<String, String> {
         use std::io::Read;
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).unwrap();
         let mut out = std::collections::BTreeMap::new();

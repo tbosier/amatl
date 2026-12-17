@@ -205,6 +205,11 @@ Sales grew faster than costs.
 The data come from `data=` (a CSV file) or from one Markdown table inside
 the block. The other text inside is the caption.
 
+The web page prints the plotted numbers in a "Data" table under the chart.
+Only the columns you name in `x`, `y`, `series`, `low` and `high` go into
+it, or into any other output. If you leave out `y`, the chart plots the
+other columns, so name them when a file holds something private.
+
 | Option | Meaning |
 |---|---|
 | `type` | `line` (default), `scatter`, `bar`, `dot`, `histogram`, `heatmap` |

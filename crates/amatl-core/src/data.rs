@@ -90,6 +90,13 @@ impl Grid {
         }
     }
 
+    /// The grid with only the columns `want` accepts, in their own order.
+    pub fn keep(self, want: impl Fn(&String) -> bool) -> Grid {
+        let on: Vec<bool> = self.cols.iter().map(want).collect();
+        let pick = |r: Vec<String>| r.into_iter().zip(&on).filter(|(_, k)| **k).map(|(c, _)| c).collect();
+        Grid { cols: pick(self.cols), rows: self.rows.into_iter().map(pick).collect() }
+    }
+
     pub fn col(&self, name: &str) -> Option<usize> {
         self.cols.iter().position(|c| c == name)
     }

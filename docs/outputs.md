@@ -13,7 +13,7 @@ labels and references agree across all of them.
 | Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
 | Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table, image or animation inside one (or inside a quote or list) is left out, with warning N403 |
 | Tables | yes | yes | native tables |
-| Charts and diagrams | vector | inline SVG, with the numbers in a "Data" disclosure | native shapes you can recolor and move |
+| Charts and diagrams | vector | inline SVG, with the numbers of the plotted columns in a "Data" disclosure | native shapes you can recolor and move |
 | Images (PNG, JPEG, SVG) | yes | yes, embedded | yes; SVG keeps a PNG copy for older viewers (an SVG that cannot be drawn is left out, with warning N404) |
 | An image inside a sentence | its alt text | the image | its alt text |
 | Footnotes | page foot | end of page; on slides, the slide foot | slide foot |

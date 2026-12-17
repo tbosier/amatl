@@ -128,6 +128,7 @@ pub struct Chart {
     pub kind: XKind,
     pub cats: Vec<String>,
     pub series: Vec<Series>,
+    /// The plotted columns, as written in the data.
     pub grid: Grid,
 }
 
@@ -390,6 +391,10 @@ pub fn build(mut spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
             return Err(format!("highlight=\"{h}\" matches no series or category"));
         }
     }
+    // The outputs print this grid as a data table, so only the plotted columns
+    // stay: a column the chart leaves out may be one nobody meant to publish.
+    let used: Vec<&String> = std::iter::once(&spec.x).chain(&spec.y).chain([&spec.series, &spec.low, &spec.high].into_iter().flatten()).collect();
+    let grid = grid.keep(|c| used.contains(&c));
     Ok(Chart { spec, kind, cats, series, grid })
 }
 
