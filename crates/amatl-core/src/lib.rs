@@ -23,6 +23,13 @@ pub mod theme;
 pub use diag::{Diagnostic, Diags, Severity};
 pub use ir::Document;
 
+#[cfg(test)]
+pub(crate) fn compile_errors(text: &str) -> Vec<Diagnostic> {
+    let diags = Diags::default();
+    compile(text, &assets::NoFiles, None, &diags);
+    diags.take().into_iter().filter(|d| d.severity == Severity::Error).collect()
+}
+
 /// Parse and resolve a document.
 pub fn compile(text: &str, loader: &dyn assets::Loader, theme: Option<&str>, diags: &Diags) -> Document {
     let mut doc = parse::document(text, loader, theme, diags);

@@ -95,6 +95,56 @@ mod tests {
         assert!(f["[Content_Types].xml"].contains("/ppt/notesSlides/notesSlide2.xml"));
     }
 
+    /// The PDF writer must set every symbol, in a class that spaces it as TeX
+    /// does.
+    #[test]
+    fn pdf_sets_every_symbol() {
+        use amatl_core::math::{symbols::SYMBOLS, typst::RECLASS, Class};
+        use typst::utils::default_math_class;
+        let mut t = String::new();
+        for (name, _, _) in SYMBOLS {
+            t += &format!("$a \\{name} b$, $x^\\{name}$ and ${{\\{name}}}$\n\n");
+        }
+        t += "$\\xrightarrow[a]{b} \\xmapsto{} \\mathop{X}_i \\mathbin{R} \\inferrule[\\to I]{\\inferrule*[left=Cut]{ }{B} \\\\ C}{D}$\n";
+        let (_, diags) = crate::pdf::pdf(&doc(&t)).expect("the PDF compiles");
+        assert!(diags.is_empty(), "{diags:?}");
+        for (name, t, class) in SYMBOLS {
+            for c in t.chars().filter(|c| !RECLASS.contains(*c) && !"|‖:".contains(*c)) {
+                let theirs = default_math_class(c).map(|m| format!("{m:?}")).unwrap_or("Normal".into());
+                let ours: &[&str] = match class {
+                    // A unary sign such as ¬ spaces as an ordinary one.
+                    Class::Ord => &["Normal", "Alphabetic", "Special", "Unary"],
+                    Class::Op => &["Large"],
+                    Class::Bin => &["Binary", "Vary"],
+                    Class::Rel => &["Relation"],
+                    Class::Open => &["Opening"],
+                    Class::Close => &["Closing"],
+                    Class::Punct => &["Punctuation"],
+                };
+                assert!(ours.contains(&theirs.as_str()), "\\{name} {c}: {class:?} here, {theirs} in Typst; add it to RECLASS");
+            }
+        }
+    }
+
+    const NOTATION: &str = "---\nkind: deck\ntitle: T\nmacros:\n  \\N: \\mathbb{N}\n  \\seq: '#1 \\vdash #2'\n---\n\n# Over $\\N$\n\n$$\n\\inferrule[MP]{\\inferrule{\\seq{\\Box a}{\\N}}{b} \\\\ c}{\\seq{a \\xrightarrow{f} b}{c}}\n$$\n\nInline $x_\\N \\mathrel{R} y$.\n\n| a |\n|---|\n| $\\seq{A}{\\N}$ |\n";
+
+    #[test]
+    fn macros_and_rules_reach_every_output() {
+        let d = doc(NOTATION);
+        let h = crate::html::render(&d);
+        let maths: Vec<&str> = h.split("<math").skip(1).map(|m| &m[..m.find("</math>").unwrap()]).collect();
+        assert_eq!(maths.len(), 4);
+        assert!(maths.iter().all(|m| m.contains("ℕ") && !m.contains("\\N") && !m.contains("\\seq")), "{maths:?}");
+        assert_eq!(maths[1].matches("<mfrac>").count(), 2);
+        let src = crate::pdf::source(&d).0;
+        assert!(src.matches('ℕ').count() >= 4 && !src.contains("seq"));
+        crate::pdf::pdf(&d).expect("the PDF compiles");
+        let f = unzip(&crate::pptx::pptx(&d).unwrap().0);
+        let s = &f["ppt/slides/slide2.xml"];
+        assert!(s.contains("<m:oMath") && s.contains("ℕ") && s.contains("⊢") && s.contains("<m:groupChr>"));
+        assert!(!s.contains("\\N") && !s.contains("\\seq"));
+    }
+
     /// A slide reference prints the number in that slide's footer.
     #[test]
     fn slide_references_match_the_footer() {
