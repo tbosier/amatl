@@ -268,6 +268,10 @@ so TeX reads the same as anywhere else: `title="The set $\N$"` works, and
 `\\` is a row break, as in `$\inferrule{A \\ B}{C}$`. An option a block
 does not take is an error that lists the ones it does.
 
+Older documents doubled every backslash in quotes, as in `$\\alpha$`. In a
+title or caption that is now a row break followed by the word, so
+`amatl check` warns when `\\` comes right before a letter or `%`.
+
 The `title` of a theorem or a callout and every `caption` may hold math and
 emphasis. Other text options, such as a chart's `title` and `y-label`, are
 plain text, and so are diagram labels and the `title` in the front matter.
