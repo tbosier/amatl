@@ -154,6 +154,10 @@ p img{vertical-align:middle;max-height:1.6em}
 .js .anim[data-transition=slide] .frame.on{transform:none}
 .js .anim[data-transition=slide] .frame.past{transform:translateX(-1.5rem)}
 .js .anim[data-transition=none] .frame,.js .anim[data-transition=morph] .frame{transition:none}
+/* Hidden frames of a morph hide by visibility alone, so a mark that leaves
+   can stay in sight while it fades. */
+.js .anim[data-transition=morph] .frame{opacity:1}
+.js .anim .frame:not(.on) .frame{visibility:hidden}
 .js .anim .ctl{display:flex;align-items:center;gap:.9rem;margin-top:.9rem;font:500 .86rem/1 var(--sans)}
 .anim [data-key]{transform-box:fill-box}
 .anim .hl{animation:hl calc(var(--dur) * 3) ease-out}

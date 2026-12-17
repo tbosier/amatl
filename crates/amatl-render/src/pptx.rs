@@ -561,13 +561,18 @@ impl<'a> Deck<'a> {
             BlockKind::Animation { title, caption, frames, number, .. } => {
                 let n = frames.len().max(1);
                 let k = l.frame.min(n - 1);
-                let mut runs = vec![Run { text: format!("{}/{n}", k + 1), color: Some(l.color), ..Run::new("", Fam::Sans).bold() }];
-                let ft = if frames[k].title.is_empty() { title.clone() } else { frames[k].title.clone() };
-                if !ft.is_empty() {
-                    runs.push(Run { text: format!("  {ft}"), color: Some(l.muted), ..Run::new("", Fam::Sans) });
-                }
-                let lab = vec![Para::new(runs, 15.0, l.muted)];
-                let h = height(&lab, w, &|_, s| s);
+                let label = |k: usize| {
+                    let mut runs = vec![Run { text: format!("{}/{n}", k + 1), color: Some(l.color), ..Run::new("", Fam::Sans).bold() }];
+                    let ft = if frames[k].title.is_empty() { title.clone() } else { frames[k].title.clone() };
+                    if !ft.is_empty() {
+                        runs.push(Run { text: format!("  {ft}"), color: Some(l.muted), ..Run::new("", Fam::Sans) });
+                    }
+                    vec![Para::new(runs, 15.0, l.muted)]
+                };
+                // Room for the longest title on every slide, so the frames
+                // below all start at one height and have one size.
+                let h = (0..frames.len()).map(|k| height(&label(k), w, &|_, s| s)).fold(0.0, f64::max);
+                let lab = label(k);
                 l.items.push(Item { x, y: l.y, w, h, body: Body::Text { paras: lab, fill: None, inset: (0.0, 0.0, 0.0, 0.0), icon: None }, step: l.step });
                 l.y += h + 10.0;
                 let cap = self.caption("Figure", number, caption, l);

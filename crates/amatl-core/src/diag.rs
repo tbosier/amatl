@@ -140,8 +140,12 @@ impl Diags {
 
 /// Closest candidate by edit distance, for "did you mean".
 pub fn suggest<'a>(want: &str, options: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    // The distance takes time in proportion to both lengths, and no typo
+    // worth fixing is this long.
+    let short = |s: &str| s.len() <= 200;
     options
         .into_iter()
+        .filter(|o| short(want) && short(o))
         .map(|o| (distance(want, o), o))
         .filter(|(d, o)| *d <= 1 + o.chars().count().max(want.chars().count()) / 4)
         .min_by_key(|(d, _)| *d)

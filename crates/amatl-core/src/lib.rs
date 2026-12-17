@@ -11,6 +11,7 @@ pub mod diag;
 pub mod diagram;
 pub mod esc;
 pub mod fonts;
+pub mod frames;
 pub mod ir;
 pub mod math;
 pub mod meta;

@@ -19,6 +19,7 @@ labels and references agree across all of them.
 | Footnotes | page foot | end of page; on slides, the slide foot | slide foot |
 | Citations and bibliography | yes | yes | yes |
 | Animation | every frame, small and labeled (or the last, with `print=final`) | step, play and pause; arrow keys step frames on slides | one slide per frame, joined by Morph for `morph`, a cut for `none` and a fade otherwise; a keyed part of an equation moves with the whole equation |
+| Chart with `frame=` | as an animation; every frame on the same scales | as an animation; with `morph`, lines change shape point by point and the Data table follows the frame | as an animation; matching marks have the same name on every slide, which is how Morph pairs them. How PowerPoint reshapes a line has not been checked |
 | Reveal | content shows | appears on the next arrow key, space or swipe | click-to-appear builds |
 | Speaker notes | left out | notes panel (`N` key) | PowerPoint speaker notes |
 | Table of contents | yes | yes | no |

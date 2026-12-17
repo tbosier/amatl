@@ -212,7 +212,7 @@ the block. The other text inside is the caption.
 | `series` | a column whose values split long-format data into series |
 | `low`, `high` | columns for an interval around each point (always set both) |
 | `title`, `x-label`, `y-label`, `unit` | labels |
-| `y-min`, `y-max` | fix the axis; a y axis that does not start at zero says so |
+| `y-min`, `y-max` | fix the axis, or the color range of a heatmap; a y axis that does not start at zero says so |
 | `x-min`, `x-max` | fix the x axis of a line or scatter chart of numbers. Give every frame of an animation the same range and the scale holds still |
 | `highlight` | series or categories to draw in color while the rest go gray |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
@@ -220,6 +220,7 @@ the block. The other text inside is the caption.
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
 | `height` | `short`, `tall` or `square` |
 | `alt` | a text description; one is written for you if you leave it out |
+| `frame`, `id`, `frame-title` | turn one table into an animated chart (see [An animated chart from one table](#an-animated-chart-from-one-table)) |
 
 A line joins the rows that have values, in the order they appear in the
 file, and an empty or `NA` cell breaks it. A series with no empty cells is
@@ -288,9 +289,72 @@ one slide per frame.
 | `print` | `all` (default) or `final`, which prints only the last frame |
 | `title`, `caption` | text |
 
-With `morph`, chart series, diagram nodes and edges, and keyed math terms
-move to their new places. Readers who ask their system for reduced motion
-get cuts instead of motion. An animation holds at most 60 frames.
+With `morph`, chart marks, diagram nodes and edges, and keyed math terms
+move to their new places. A chart line changes shape point by point, and
+marks that appear or disappear fade. Readers who ask their system for
+reduced motion get cuts instead of motion. An animation holds at most 60
+frames.
+
+#### An animated chart from one table
+
+When every frame is the same chart with different rows, you need only one
+chart and one table. Add `frame=` with the name of the column that says
+which frame each row belongs to. This example is complete:
+
+```markdown
+::: chart {#fig:shops type=scatter x=visits y=sales series=city frame=year id=shop transition=morph duration=1s}
+| year | shop | city   | visits | sales |
+|------|------|--------|--------|-------|
+| 2024 | s1   | Boston | 120    | 14    |
+| 2024 | s2   | Boston | 200    | 30    |
+| 2024 | s3   | Denver | 90     | 22    |
+| 2025 | s1   | Boston | 180    | 25    |
+| 2025 | s2   | Boston | 210    | 41    |
+| 2025 | s3   | Denver | 160    | 28    |
+| 2026 | s1   | Boston | 260    | 38    |
+| 2026 | s3   | Denver | 240    | 35    |
+| 2026 | s4   | Denver | 110    | 12    |
+
+Shop s2 closed in 2026 and s4 opened.
+:::
+```
+
+A CSV file works the same way, with `data="shops.csv"`. The result is an
+ordinary animation with one figure number, one caption and one label. It
+prints, plays and turns into slides like any other, and it takes the same
+`transition`, `duration`, `hold`, `autoplay` and `print` options.
+
+| Option | Meaning |
+|---|---|
+| `frame` | the column that splits the rows into frames. Every row needs a value |
+| `id` | the column that says which point is which, for line and scatter charts |
+| `frame-title` | a column of titles, or a pattern such as `"Day {}"`. Unset, the title is the value in the `frame` column |
+
+Frames with numbers or dates (`2026-03` or `2026-03-31`) play from lowest to
+highest. Any other values play in the order they first appear in the table.
+To play numbers in another order, write them as text, such as `T = 10`.
+
+All frames share their scales, categories, colors and legend, computed from
+the whole table, so nothing but the data moves. A series that is missing
+from a frame keeps its color and its place in the legend. `y-min`, `y-max`,
+`x-min` and `x-max` set the shared range (for a heatmap, `y-min` and `y-max`
+set the range of its colors). If you want frames with different
+scales, write an `animation` block with one chart per frame.
+
+With `transition=morph`, points with the same `id` move from frame to frame,
+whatever order the rows are in. Between frames, a line is matched point by
+point only while its points keep their order along the x axis. An id may appear once per series in a frame.
+In a scatter plot where each id appears once per frame, a point can also
+change series, and it moves and changes color. Without `id`, a line matches
+its points by their x values, and a scatter plot matches them by their order
+within the series. If a series has more rows in one frame than in another,
+that order cannot say which point is which, and you get a warning. Bars, dots, histograms and
+heatmaps match their marks by category and series and do not take an `id`.
+
+On the web page, the Data table under each frame lists that frame's rows,
+with the plotted columns only. The values in the `id` column are not written
+to any output, unless you also plot that column or use it for the frames or
+their titles.
 
 ### Reveal and notes (decks)
 

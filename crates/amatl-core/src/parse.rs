@@ -9,6 +9,7 @@ use crate::chart::{self, ChartSpec, ChartType};
 use crate::data::{Grid, Table};
 use crate::diag::{suggest, Diagnostic, Diags, Span};
 use crate::diagram;
+use crate::frames::{self, FrameSpec, MAX_FRAMES};
 use crate::ir::*;
 use crate::math;
 use crate::meta::{self, Kind, Meta};
@@ -564,7 +565,8 @@ impl<'a> Parser<'a> {
             "table" => &["src"],
             "chart" => &[
                 "type", "data", "x", "y", "series", "low", "high", "title", "x-label", "y-label", "x-min", "x-max", "y-min", "y-max", "highlight",
-                "horizontal", "stack", "hline", "vline", "unit", "values", "height", "alt", "caption",
+                "horizontal", "stack", "hline", "vline", "unit", "values", "height", "alt", "caption", "frame", "id", "frame-title",
+                "transition", "duration", "autoplay", "hold", "print",
             ],
             "diagram" => &["direction", "highlight", "caption", "alt", "title"],
             "animation" => &["title", "transition", "duration", "autoplay", "hold", "print", "caption"],
@@ -963,6 +965,20 @@ impl<'a> Parser<'a> {
             }
         }
         let at = attrs.span.clone();
+        if let Some(f) = attrs.attr("frame") {
+            return self.framed_chart(attrs, f.value.clone(), spec, grid, caption, span);
+        }
+        for k in ["id", "frame-title", "transition", "duration", "autoplay", "hold", "print"] {
+            if let Some(a) = attrs.attr(k) {
+                let mut d = Diagnostic::error("N144", format!("`{k}` works only together with frame=")).at(a.span.clone());
+                d = d.help(if k == "id" {
+                    "id= names a column that follows each point between frames; a label is written {#fig:name}"
+                } else {
+                    "frame= names the column that says which frame each row belongs to"
+                });
+                self.diags.push(d);
+            }
+        }
         match chart::build(spec, grid) {
             Ok(c) => {
                 let uid = self.next_uid();
@@ -974,6 +990,44 @@ impl<'a> Parser<'a> {
                 None
             }
         }
+    }
+
+    /// A chart with `frame=`: one data table that becomes an animation, the
+    /// same block that `::: animation` makes.
+    fn framed_chart(&mut self, attrs: &Attrs, frame: String, spec: ChartSpec, grid: Grid, caption: Vec<Inline>, span: Span) -> Option<Block> {
+        let mut title = spec.title.clone();
+        let opt = |k: &str| attrs.get(k).map(str::to_string);
+        let morph = attrs.get("transition") == Some("morph");
+        let by = FrameSpec { frame, id: opt("id"), title: opt("frame-title"), morph };
+        let framed = match frames::split(spec, &by, &grid) {
+            Ok(f) => f,
+            Err((key, e)) => {
+                let at = attrs.attr(key).map_or(&attrs.span, |a| &a.span).clone();
+                self.err(if key.is_empty() { "N143" } else { "N144" }, e, at);
+                return None;
+            }
+        };
+        if title.is_empty() {
+            // Screen readers announce the animation by its title.
+            title = framed.frames[0].1.name();
+        }
+        let at = |k: &str| attrs.attr(k).map_or(&attrs.span, |a| &a.span).clone();
+        if let Some(w) = framed.warning {
+            self.diags.push(Diagnostic::warning("N145", w).at(at("frame")).help("add a column that names each point, and set id= to it"));
+        }
+        if by.id.is_some() && !matches!(attrs.get("transition"), Some("morph" | "highlight")) {
+            self.diags.push(Diagnostic::warning("N145", "id= has no effect with this transition, because no point moves").at(at("id")).help("add transition=morph"));
+        }
+        let frames = framed
+            .frames
+            .into_iter()
+            .map(|(title, c)| {
+                let visual = Box::new(Visual { chart: Some(c), diagram: None, uid: self.next_uid() });
+                let block = Block { span: span.clone(), id: None, kind: BlockKind::Visual { visual, caption: vec![], number: None } };
+                Frame { title, blocks: vec![block], span: span.clone() }
+            })
+            .collect();
+        Some(self.playback(attrs, title, caption, frames, span))
     }
 
     fn diagram(&mut self, attrs: &Attrs, inner: Span, span: Span) -> Option<Block> {
@@ -1012,7 +1066,6 @@ impl<'a> Parser<'a> {
     }
 
     fn animation(&mut self, attrs: &Attrs, body: &[Raw], span: Span, name_span: Span, depth: usize) -> Option<Block> {
-        let id = attrs.id.as_ref().map(|i| i.0.clone());
         let mut frames = vec![];
         let mut rest = vec![];
         for r in body {
@@ -1045,10 +1098,17 @@ impl<'a> Parser<'a> {
             self.err("N153", "an animation needs at least two ::: frame blocks", name_span);
             return None;
         }
-        if frames.len() > 60 {
-            self.err("N153", "an animation holds at most 60 frames", name_span);
+        if frames.len() > MAX_FRAMES {
+            self.err("N153", format!("an animation holds at most {MAX_FRAMES} frames"), name_span);
             return None;
         }
+        let title = attrs.get("title").unwrap_or("").to_string();
+        Some(self.playback(attrs, title, caption, frames, span))
+    }
+
+    /// An animation block from its frames and the options that play it.
+    fn playback(&mut self, attrs: &Attrs, title: String, caption: Vec<Inline>, frames: Vec<Frame>, span: Span) -> Block {
+        let id = attrs.id.as_ref().map(|i| i.0.clone());
         let transition = match attrs.attr("transition") {
             None => Transition::Fade,
             Some(t) => match t.value.as_str() {
@@ -1105,22 +1165,7 @@ impl<'a> Parser<'a> {
             },
         };
         let uid = self.next_uid();
-        Some(Block {
-            span,
-            id,
-            kind: BlockKind::Animation {
-                title: attrs.get("title").unwrap_or("").to_string(),
-                caption,
-                frames,
-                transition,
-                duration_ms,
-                autoplay,
-                hold_ms,
-                print,
-                number: None,
-                uid,
-            },
-        })
+        Block { span, id, kind: BlockKind::Animation { title, caption, frames, transition, duration_ms, autoplay, hold_ms, print, number: None, uid } }
     }
 
     fn slides(&mut self, raws: Vec<Raw>) -> Vec<Slide> {
