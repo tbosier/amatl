@@ -126,34 +126,10 @@ learning rate of $\eta = 0.15$ the first step moves the guess $0.15 \times 6 = 0
 to the right, to $w_1 = 0.9$, and the loss drops to 4.41. [@fig:valley] plays
 the first five steps.
 
-:::::: animation {#fig:valley transition=morph duration=600ms autoplay=true title="Five steps down the valley"}
-::::: frame {title="Start: w = 0, loss 9"}
-::: chart {type=line data=valley_step0.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
-::::: frame {title="Step 1: w = 0.9, loss 4.41"}
-::: chart {type=line data=valley_step1.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
-::::: frame {title="Step 2: w = 1.53, loss 2.16"}
-::: chart {type=line data=valley_step2.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
-::::: frame {title="Step 3: w = 1.971, loss 1.06"}
-::: chart {type=line data=valley_step3.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
-::::: frame {title="Step 4: w = 2.2797, loss 0.52"}
-::: chart {type=line data=valley_step4.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
-::::: frame {title="Step 5: w = 2.4958, loss 0.25"}
-::: chart {type=line data=valley_step5.csv x=w x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20}
-:::
-:::::
+::: chart {#fig:valley type=line data=valley.csv x=w y=loss series=line frame=step frame-title=title id=point x-label="Weight w" y-label="Loss L(w)" height=tall y-max=20 transition=morph duration=600ms autoplay=true}
 Gradient descent on $L(w) = (w - 3)^2$ with learning rate 0.15, starting at
-$w = 0$. The newest guess slides along the curve from frame to frame.
-::::::
+$w = 0$. The newest guess moves to its next place from frame to frame.
+:::
 
 Watch the length of each step. The guess moves 0.9, then 0.63, then 0.441, then
 0.3087, then 0.2161. Nobody told the walker to slow down. The slope flattens
@@ -202,31 +178,11 @@ rate between 0 and 1 works, and any rate of 1 or more fails.
 [@fig:rates] runs eight steps from $w = 0$ for five learning rates. Each frame
 plots where the guess is after each step; the dashed line is the bottom.
 
-:::::: animation {#fig:rates transition=morph duration=600ms title="Eight steps at five learning rates"}
-::::: frame {title="η = 0.05: factor 0.9, still creeping"}
-::: chart {type=line data=rate_0_05.csv x=step y=w x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom"}
-:::
-:::::
-::::: frame {title="η = 0.3: factor 0.4, there in a few steps"}
-::: chart {type=line data=rate_0_3.csv x=step y=w x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom"}
-:::
-:::::
-::::: frame {title="η = 0.9: factor −0.8, overshoots and zigzags in"}
-::: chart {type=line data=rate_0_9.csv x=step y=w x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom"}
-:::
-:::::
-::::: frame {title="η = 1: factor −1, bounces forever"}
-::: chart {type=line data=rate_1.csv x=step y=w x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom"}
-:::
-:::::
-::::: frame {title="η = 1.05: factor −1.1, flies off"}
-::: chart {type=line data=rate_1_05.csv x=step y=w x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom"}
-:::
-:::::
+::: chart {#fig:rates type=line data=rates.csv x=step y=w frame=rate frame-title=title x-label="Step" y-label="Weight w" y-min=-5 y-max=15 hline="3: bottom" transition=morph duration=600ms}
 The guess after each of eight steps, starting at $w = 0$, for learning rates
 from 0.05 to 1.05. The points move between frames so the change of rate is
 easy to follow.
-::::::
+:::
 
 The frames fall into three groups.
 
@@ -298,15 +254,19 @@ steps, and keep the largest rate whose loss falls without jumping around.
 
 # How the figures were made {#sec:made}
 
-This page is an Amatl example. Each figure is an `animation` block holding
-`frame` blocks, and the transition decides how one frame becomes the next.
-[@fig:loop] fades, so the highlighted box changes in place. [@fig:rule] uses
-`highlight`, which outlines whatever is new in a frame. [@fig:valley],
-[@fig:factor] and [@fig:rates] use `morph`: any mark that keeps the same
-identity from one frame to the next slides to its new position. Chart marks get
-their identity from the series and row, so the current guess in [@fig:valley]
-is always the last row of its data file. In an equation you name a term
-yourself:
+This page is an Amatl example. [@fig:loop], [@fig:rule] and [@fig:factor] are
+`animation` blocks holding `frame` blocks, and the transition decides how one
+frame becomes the next. [@fig:loop] fades, so the highlighted box changes in
+place. [@fig:rule] uses `highlight`, which outlines whatever is new in a frame.
+The other three use `morph`: any mark that keeps the same identity from one
+frame to the next moves to its new position.
+
+[@fig:valley] and [@fig:rates] each come from one data file and one `chart`
+block. The option `frame=step` makes one frame for each value in the `step`
+column, and all the frames share one scale. In [@fig:valley] the option
+`id=point` names the column that says which point is which. The newest guess is
+called "now" in every frame, so it is the one that moves. In an equation you
+name a term yourself:
 
 ```text
 ::: frame {title="Factor out the distance"}
