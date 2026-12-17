@@ -201,6 +201,7 @@ impl Writer<'_> {
                 };
                 self.run(t, true, s)
             }
+            Node::Cd(c) => self.run(&c.describe(), true, s),
             Node::Display(_, body) | Node::Key { body, .. } => self.node(body, s),
             Node::Boxed(body) => {
                 *s += &format!("<m:borderBox><m:borderBoxPr>{}</m:borderBoxPr>", self.ctrl());

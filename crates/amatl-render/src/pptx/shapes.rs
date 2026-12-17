@@ -535,7 +535,13 @@ pub fn scene(c: &Ctx, ids: &mut u32, name: &str, descr: &str, sc: &Scene, x: f64
         let ln = if it.stroke == Paint::None {
             "<a:ln><a:noFill/></a:ln>".to_string()
         } else {
-            let dash = if it.dash { "<a:prstDash val=\"dash\"/>" } else { "" };
+            let dash = if it.dash {
+                "<a:prstDash val=\"dash\"/>"
+            } else if it.dots {
+                "<a:prstDash val=\"sysDot\"/>"
+            } else {
+                ""
+            };
             format!("<a:ln w=\"{}\" cap=\"rnd\">{}{dash}<a:round/></a:ln>", emu(it.stroke_w * k), paint(c.pal, it.stroke, it.opacity))
         };
         match &it.shape {

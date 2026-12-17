@@ -63,6 +63,23 @@ mtable.al mtd:nth-child(odd){text-align:right;padding-right:0}
 mtable.al mtd:nth-child(even){text-align:left;padding-left:0}
 mtable.cs mtd{text-align:left;padding-right:1.1em}
 
+/* Commutative diagrams are laid out in em by the compiler, arrows under
+   math. A diagram wider than its column shrinks, and scrolls when it would
+   get too small to read. */
+.cd{container-type:inline-size;min-width:0;width:100%;overflow-x:auto;overflow-y:hidden}
+.cdw{position:relative;margin:0 auto;font-size:clamp(min(.62em,1.04em*var(--k)),99.5cqw/var(--w),1.04em*var(--k));width:calc(var(--w)*1em);height:calc(var(--h)*1em);line-height:0;text-align:left}
+.cdw>svg{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0;overflow:visible;fill:currentColor}
+.cdw .s{fill:none;stroke:currentColor}
+.cdm{position:absolute;display:flex;justify-content:center;white-space:nowrap}
+.cdm.a{justify-content:flex-start}
+.cdm.z{justify-content:flex-end}
+.cdm>span{flex:none}
+.cdm>span::before{content:"";display:inline-block;height:var(--a)}
+.cdw .cdm math{display:inline math;max-width:none;font-size:1em}
+.cdw mtd{padding:.1em .25em}
+.cdw mtd:first-child{padding-left:0}
+.cdw mtd:last-child{padding-right:0}
+
 /* Figures, tables and captions. Captions sit in the sans, quieter. */
 figure{margin:2.1em 0;scroll-margin-top:1.5rem}
 figure img,figure svg{display:block;max-width:100%;height:auto;margin:0 auto}

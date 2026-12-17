@@ -115,6 +115,8 @@ pub struct Item {
     pub stroke: Paint,
     pub stroke_w: f64,
     pub dash: bool,
+    /// Dots in place of dashes.
+    pub dots: bool,
     /// Identity across animation frames.
     pub key: String,
     pub tip: String,
@@ -140,6 +142,7 @@ impl Scene {
             stroke: Paint::None,
             stroke_w: 1.0,
             dash: false,
+            dots: false,
             key: String::new(),
             tip: String::new(),
             group: 0,
@@ -287,6 +290,8 @@ impl Scene {
                     *a += " stroke-linecap=\"round\" stroke-linejoin=\"round\"";
                     if it.dash {
                         *a += &format!(" stroke-dasharray=\"{} {}\"", n(it.stroke_w * 3.0), n(it.stroke_w * 2.4));
+                    } else if it.dots {
+                        *a += &format!(" stroke-dasharray=\"0 {}\"", n(it.stroke_w * 2.4));
                     }
                 }
                 if it.opacity < 1.0 {

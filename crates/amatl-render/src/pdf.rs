@@ -30,7 +30,7 @@ pub struct Paged {
 /// Compile to pages. Errors here are bugs in Amatl, not in the author's
 /// document, and carry the generated source position for reporting.
 pub fn paged(doc: &Document) -> Result<Paged, String> {
-    let (src, files, slides) = source(doc);
+    let (src, files, slides, drawn) = source(doc);
     if std::env::var_os("AMATL_DEBUG_TYPST").is_some() {
         let _ = std::fs::write("amatl-debug.typ", &src);
     }
@@ -48,7 +48,7 @@ pub fn paged(doc: &Document) -> Result<Paged, String> {
         }
         m
     })?;
-    let mut warnings = vec![];
+    let mut warnings = drawn;
     // The PDF engine's own warnings (a missing glyph, say) are passed on.
     for m in typst_warnings.into_iter().collect::<std::collections::BTreeSet<_>>() {
         warnings.push(Diagnostic::warning("N405", format!("the PDF writer warns: {m}")));
@@ -114,6 +114,46 @@ pub(crate) fn snippet(body: &str, files: Vec<(String, Vec<u8>)>, scale: f32) -> 
     let px = typst_render::render(pg, &typst_render::RenderOptions { pixel_per_pt: typst::utils::Scalar::new(scale as f64), ..Default::default() });
     let png = px.encode_png().map_err(|e| format!("could not encode a picture fallback: {e}"))?;
     Ok((png, size.x.to_pt(), size.y.to_pt()))
+}
+
+/// Sizes of formulas in em, as the bundled math font sets them. Each one is
+/// set twice on pages that fit it: alone, for its size, and after a period,
+/// whose position gives the baseline.
+pub(crate) fn measure(formulas: &[&str]) -> Vec<amatl_core::math::cdraw::Size> {
+    use amatl_core::math::cdraw::Size;
+    const EM: f64 = 100.0;
+    let mut src = format!("#set page(width: auto, height: auto, margin: 0pt, fill: none)\n#set text(font: (\"XCharter\", \"XCharter Math\"), size: {EM}pt)\n#show math.equation: set text(font: \"XCharter Math\")\n");
+    for (i, f) in formulas.iter().enumerate() {
+        let brk = if i > 0 { "#pagebreak()\n" } else { "" };
+        let _ = writeln!(src, "{brk}{f}\n#pagebreak()\n$ \".\" {}", f.trim_start_matches("$ "));
+    }
+    let world = Closed::new(src, vec![]);
+    let pages = typst::compile::<PagedDocument>(&world).output.ok().filter(|d| d.pages().len() == formulas.len() * 2);
+    let Some(pages) = pages else {
+        // Not expected. A guess keeps the diagram readable.
+        return formulas.iter().map(|f| Size { w: f.len() as f64 * 0.2, up: 0.7, down: 0.2 }).collect();
+    };
+    pages
+        .pages()
+        .chunks(2)
+        .map(|p| {
+            let (a, b) = (p[0].frame.size(), p[1].frame.size());
+            let base = first_baseline(&p[1].frame, 0.0).unwrap_or(b.y.to_pt());
+            let down = b.y.to_pt() - base;
+            // As in a TeX box, ink that floats above the baseline still
+            // counts down to it.
+            Size { w: a.x.to_pt() / EM, up: (a.y.to_pt() - down).max(0.0) / EM, down: down.max(0.0) / EM }
+        })
+        .collect()
+}
+
+/// Baseline of the first text in a frame, from its top, in points.
+fn first_baseline(f: &typst::layout::Frame, y: f64) -> Option<f64> {
+    f.items().find_map(|(p, it)| match it {
+        typst::layout::FrameItem::Text(_) => Some(y + p.y.to_pt()),
+        typst::layout::FrameItem::Group(g) => first_baseline(&g.frame, y + p.y.to_pt()),
+        _ => None,
+    })
 }
 
 /// Display math as a transparent PNG, with its size in points.
@@ -270,16 +310,17 @@ struct T<'a> {
     size: f64,
     labels: HashMap<String, usize>,
     files: Vec<(String, Vec<u8>)>,
+    warnings: Vec<Diagnostic>,
     fn_done: std::cell::RefCell<std::collections::HashSet<usize>>,
 }
 
-/// Returns the source, its files, and the number of slides.
-pub(crate) fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize) {
+/// Returns the source, its files, the number of slides, and warnings.
+pub(crate) fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize, Vec<Diagnostic>) {
     let theme = theme::get(&doc.meta.theme);
     let pal = theme.palette(&doc.meta.ink);
     let deck = doc.meta.kind == Kind::Deck;
     let caps = if deck { crate::plan::chart_caps(doc, if doc.meta.four_by_three { 720.0 } else { 960.0 }) } else { HashMap::new() };
-    let mut t = T { doc, pal, theme, deck, caps, width: 0.0, size: 0.0, labels: HashMap::new(), files: vec![], fn_done: Default::default() };
+    let mut t = T { doc, pal, theme, deck, caps, width: 0.0, size: 0.0, labels: HashMap::new(), files: vec![], warnings: vec![], fn_done: Default::default() };
     // Every id gets a short, safe Typst label.
     let mut n = 0;
     let mut add = |id: &str, m: &mut HashMap<String, usize>| {
@@ -302,7 +343,7 @@ pub(crate) fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize) 
     }
     t.icons();
     let (src, slides) = if deck { (t.deck_src(), doc.slides.len()) } else { (t.article_src(), 0) };
-    (src, t.files, slides)
+    (src, t.files, slides, t.warnings)
 }
 
 impl T<'_> {
@@ -492,6 +533,23 @@ impl T<'_> {
         }
     }
 
+    fn commutative(&mut self, c: &amatl_core::math::cd::Cd, number: &Option<String>, span: &amatl_core::diag::Span, o: &mut String) {
+        let d = crate::cd::drawing(c);
+        let scale = if self.deck { crate::cd::slide_scale(&d) } else { 1.0 };
+        let room = self.width / self.size;
+        let side = if number.is_some() && room > 4.0 * crate::cd::NUMBER { crate::cd::NUMBER } else { 0.0 };
+        let k = scale.min((room - side) / d.w.max(0.01));
+        if k < 0.5 {
+            self.warnings.push(
+                Diagnostic::warning("N406", format!("this diagram is too large for its place in the PDF and shrinks to {:.0}% of its size", (k * 100.0).max(1.0)))
+                    .at(span.clone())
+                    .help("use fewer columns, shorter labels or a smaller column sep, or give it more width"),
+            );
+        }
+        let num = number.as_ref().map(|n| esc_text(n));
+        o.push_str(&crate::cd::typst(c, &d, scale, num.as_deref()));
+    }
+
     fn anchor(&self, b: &Block, o: &mut String) {
         if let Some(l) = b.id.as_deref().and_then(|i| self.label(i)) {
             let _ = writeln!(o, "#metadata(none) {l}");
@@ -551,6 +609,10 @@ impl T<'_> {
             }
             BlockKind::Math { math, number } => {
                 self.anchor(b, o);
+                if let Some(c) = math.diagram() {
+                    self.commutative(c, number, &b.span, o);
+                    return;
+                }
                 let eq = format!("$ {} $", tmath::write(math));
                 match number {
                     Some(n) => {

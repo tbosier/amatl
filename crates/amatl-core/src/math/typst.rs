@@ -11,6 +11,11 @@ pub fn write(m: &Math) -> String {
     s
 }
 
+/// One formula inside a Typst math call, such as a cell of a diagram.
+pub fn part(n: &Node) -> String {
+    inner(n)
+}
+
 /// A quoted Typst string.
 pub fn string(t: &str) -> String {
     let mut s = String::with_capacity(t.len() + 2);
@@ -231,6 +236,8 @@ fn node(n: &Node, s: &mut String, top: bool) {
             inner(body)
         )),
         Node::Key { body, .. } => node(body, s, top),
+        // Drawn by the renderer; in words where it cannot be.
+        Node::Cd(c) => s.push_str(&string(&c.describe())),
     }
 }
 

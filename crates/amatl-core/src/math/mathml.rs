@@ -18,6 +18,16 @@ pub fn write(m: &Math, display: bool) -> String {
     s
 }
 
+/// `<math>` for a cell or a label of a diagram, in text or script size. The
+/// diagram as a whole carries the description.
+pub fn part(n: &Node, script: bool) -> String {
+    let mut s = String::from("<math>");
+    s += if script { "<mstyle displaystyle=\"false\" scriptlevel=\"1\">" } else { "<mrow>" };
+    node(n, &mut s);
+    s += if script { "</mstyle></math>" } else { "</mrow></math>" };
+    s
+}
+
 fn row(n: &Node, s: &mut String) {
     match n {
         Node::Row(_) => {
@@ -275,6 +285,7 @@ fn node(n: &Node, s: &mut String) {
             node(body, s);
             *s += "</mrow>";
         }
+        Node::Cd(c) => *s += &format!("<mtext>{}</mtext>", text(&c.describe())),
     }
 }
 

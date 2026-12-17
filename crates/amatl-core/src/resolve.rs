@@ -327,6 +327,13 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
             if let Inline::Image { asset, alt } = i {
                 if alt == "\u{0}display" {
                     if let Ok(m) = crate::math::parse(&asset.0.path) {
+                        if m.diagram().is_some() {
+                            diags.push(
+                                Diagnostic::error("N302", "a tikzcd diagram does not fit in a table cell or heading")
+                                    .at(asset.0.width as usize..asset.0.height as usize)
+                                    .help("put it between $$ marks on lines of their own"),
+                            );
+                        }
                         *i = Inline::Math(m);
                     }
                 }

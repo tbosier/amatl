@@ -1508,6 +1508,14 @@ impl MdBuilder<'_, '_, '_> {
                     return vec![Inline::Text(self.src[range.clone()].to_string())];
                 }
                 match math::parse(t) {
+                    Ok(m) if m.diagram().is_some() => {
+                        self.p.diags.push(
+                            Diagnostic::error("N302", "a tikzcd diagram does not fit in a line of text")
+                                .at(span)
+                                .help("put it between $$ marks on lines of their own"),
+                        );
+                        vec![]
+                    }
                     Ok(m) => vec![Inline::Math(m)],
                     Err(e) => {
                         let tex_at = span.start + 1;
@@ -1523,7 +1531,7 @@ impl MdBuilder<'_, '_, '_> {
             Event::DisplayMath(t) => {
                 // Display math inside a paragraph is split out later.
                 match math::parse(t) {
-                    Ok(m) => vec![Inline::Image { asset: Box::new(AssetRef(display_marker(m))), alt: "\u{0}display".into() }],
+                    Ok(m) => vec![Inline::Image { asset: Box::new(AssetRef(display_marker(m, &span))), alt: "\u{0}display".into() }],
                     Err(e) => {
                         let tex_at = span.start + 2;
                         let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
@@ -1572,9 +1580,10 @@ impl MdBuilder<'_, '_, '_> {
     }
 }
 
-/// A marker carried through an inline run for display math.
-fn display_marker(m: math::Math) -> Asset {
-    Asset { path: m.tex.clone(), format: AssetFormat::Svg, bytes: std::sync::Arc::new(vec![]), width: 0.0, height: 0.0 }
+/// A marker carried through an inline run for display math. Its size holds
+/// the place in the source, for messages.
+fn display_marker(m: math::Math, at: &Span) -> Asset {
+    Asset { path: m.tex.clone(), format: AssetFormat::Svg, bytes: std::sync::Arc::new(vec![]), width: at.start as f64, height: at.end as f64 }
 }
 
 /// Split a paragraph around display math and standalone images.

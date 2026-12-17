@@ -17,6 +17,9 @@ pub fn parse(tex: &str) -> Result<Math, MathError> {
     if tex.len() > MAX_LEN {
         return Err(MathError { message: "formula is longer than 16 KB".into(), span: 0..1, help: None });
     }
+    if let Some(d) = super::cd::parse(tex, &parse) {
+        return d;
+    }
     let mut p = Parser { s: tex, pos: 0, depth: 0, variant: Variant::Normal };
     let mut node = p.top()?;
     unary(&mut node, &mut None);
@@ -734,6 +737,13 @@ impl<'a> Parser<'a> {
                 self.raw()?;
                 ("", "", MatrixKind::Matrix)
             }
+            "tikzcd" => {
+                return Err(MathError {
+                    message: "a tikzcd diagram must be the whole formula".into(),
+                    span: at..self.pos,
+                    help: Some("give the diagram its own $$ ... $$".into()),
+                })
+            }
             _ => {
                 return Err(MathError {
                     message: format!("unsupported math environment `{name}`"),
@@ -861,7 +871,7 @@ fn atom(n: &mut Node, prev: &mut Option<Class>) {
             }
             *prev = Some(Class::Ord);
         }
-        Node::Num(_) | Node::Text(_) => *prev = Some(Class::Ord),
+        Node::Num(_) | Node::Text(_) | Node::Cd(_) => *prev = Some(Class::Ord),
     }
 }
 

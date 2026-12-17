@@ -52,6 +52,7 @@ Pages and slides from the [examples](#examples), as Amatl prints them.
 - Charts (line, scatter, bar, dot with intervals, histogram, heatmap) and
   box-and-arrow diagrams, written in the document and drawn the same way
   in every output.
+- Commutative diagrams in a subset of tikz-cd.
 - Animations: a figure with frames that readers step through on the web,
   that prints frame by frame in the PDF, and that becomes a sequence of
   slides joined by Morph in PowerPoint.
@@ -101,6 +102,7 @@ the paper's, which needs NumPy and SciPy.
 | [report](examples/report) | report, executive | a 10-page report on how much safety stock to hold: cover, contents, callouts, dot charts with intervals, a diagram, an appendix |
 | [explainer](examples/explainer) | paper, lecture | a short web article on gradient descent with five animations that readers step through |
 | [notes](examples/notes) | notes, monograph | 21 pages of lecture notes on probability for decisions, with 40 numbered theorems, examples and exercises |
+| [diagrams](examples/diagrams) | notes, monograph | commutative diagrams: squares, a pullback, an adjunction, exact sequences, a cube. It has no data |
 | [talk](examples/talk) | deck, lecture | a 14-slide deck on an A/B test, with an animated chart, in PDF, web and PowerPoint |
 
 Build one with `amatl build examples/paper/paper.md`.

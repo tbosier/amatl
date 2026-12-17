@@ -13,6 +13,7 @@
 //! Viewers that do not read Office Math (Keynote, LibreOffice, Google Slides)
 //! get a picture of each display equation and linear text for inline math.
 
+mod commutative;
 mod parts;
 mod shapes;
 
@@ -48,7 +49,7 @@ pub fn pptx(doc: &Document) -> Result<(Vec<u8>, Vec<Diagnostic>), String> {
 
 enum Body {
     Text { paras: Vec<Para>, fill: Option<Rgb>, inset: (f64, f64, f64, f64), icon: Option<(Scene, f64, f64, f64)> },
-    Eq { para: Para, png: Vec<u8>, pw: f64, ph: f64, number: Option<String> },
+    Eq { para: Para, png: Vec<u8>, pw: f64, ph: f64, number: Option<String>, key: String },
     Table { cols: Vec<f64>, rows: Vec<(f64, Vec<Cell>)>, header: bool },
     Scene { sc: Scene, k: f64, name: String, descr: String },
     Pic { bytes: Vec<u8>, ext: &'static str, svg: Option<Vec<u8>>, alt: String },
@@ -314,7 +315,7 @@ impl<'a> Deck<'a> {
                     out.push(p);
                     self.text_paras(v, l, mar, out);
                 }
-                BlockKind::Math { math, number } => {
+                BlockKind::Math { math, number } if math.diagram().is_none() => {
                     let mut p = Para::new(vec![], size, color);
                     p.math = Some(math.clone());
                     p.align = Al::C;
@@ -350,6 +351,7 @@ impl<'a> Deck<'a> {
                     walk(std::slice::from_ref(b), &mut |x| {
                         let w = match &x.kind {
                             BlockKind::Visual { .. } => "a chart or diagram",
+                            BlockKind::Math { math, .. } if math.diagram().is_some() => "a commutative diagram",
                             BlockKind::Animation { .. } => "an animation",
                             BlockKind::Table { .. } => "a table",
                             BlockKind::Image { .. } | BlockKind::Figure { .. } => "an image",
@@ -484,6 +486,11 @@ impl<'a> Deck<'a> {
                 l.items.push(Item { x, y: l.y, w, h, body: Body::Text { paras, fill: Some(self.pal.wash), inset: (14.0, 12.0, 14.0, 12.0), icon: None }, step: l.step });
                 l.y += h + GAP;
             }
+            BlockKind::Math { math, number } if math.diagram().is_some() => {
+                if let Some(cd) = math.diagram() {
+                    self.commutative(cd, number, x, w, l);
+                }
+            }
             BlockKind::Math { math, number } => {
                 let size = l.size * 1.05;
                 let (png, pw, ph) = self.math_png(math, size, l.color);
@@ -492,7 +499,7 @@ impl<'a> Deck<'a> {
                 para.align = Al::C;
                 para.lh = 1.0;
                 let h = ph + 12.0;
-                l.items.push(Item { x, y: l.y, w, h, body: Body::Eq { para, png, pw, ph, number: number.clone() }, step: l.step });
+                l.items.push(Item { x, y: l.y, w, h, body: Body::Eq { para, png, pw, ph, number: number.clone(), key: String::new() }, step: l.step });
                 l.y += h + GAP;
             }
             BlockKind::Table { table, caption, number } => {
@@ -955,13 +962,13 @@ impl<'a> Deck<'a> {
                     }
                 }
             }
-            Body::Eq { para, png, pw, ph, number } => {
+            Body::Eq { para, png, pw, ph, number, key } => {
                 let rid = if png.is_empty() { None } else { Some(self.add_media(s, &png, "png")) };
                 let id = s.id();
                 let c = self.ctx();
                 let descr = para.math.as_ref().map(|m| m.plain()).unwrap_or_default();
                 let ps = vec![para];
-                let b = TextBox { id, name: format!("Equation {id}"), descr, x, y, w, h, paras: &ps, fill: None, inset: (0.0, 6.0, 0.0, 6.0), anchor: "ctr", wrap: true, ph: None };
+                let b = TextBox { id, name: if key.is_empty() { format!("Equation {id}") } else { format!("!!{key}") }, descr, x, y, w, h, paras: &ps, fill: None, inset: (0.0, 6.0, 0.0, 6.0), anchor: "ctr", wrap: true, ph: None };
                 s.xml += &match rid {
                     Some(r) => c.equation(&b, &r, (x + (w - pw) / 2.0, y + (h - ph) / 2.0, pw, ph)),
                     None => c.text_box(&b),
@@ -1129,8 +1136,12 @@ fn plain_block(b: &Block) -> String {
             s.push(' ');
         }
         BlockKind::Code { text, .. } => s += text,
-        BlockKind::Math { math, .. } => {
+        BlockKind::Math { math, number } => {
             s += &math.plain();
+            // A diagram in words keeps its number, for references to it.
+            if let (Some(n), Some(_)) = (number, math.diagram()) {
+                s += &format!(" ({n})");
+            }
             s.push(' ');
         }
         _ => {}

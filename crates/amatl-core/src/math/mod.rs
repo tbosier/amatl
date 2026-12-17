@@ -1,6 +1,8 @@
 //! Math: one syntax tree parsed from a documented LaTeX subset, written out as
 //! Typst math (PDF), MathML (HTML) and OMML (PowerPoint).
 
+pub mod cd;
+pub mod cdraw;
 pub mod mathml;
 pub mod omml;
 pub mod parse;
@@ -122,6 +124,8 @@ pub enum Node {
     Boxed(Box<Node>),
     /// Author-chosen identity: `\key{name}{...}` travels between frames.
     Key { name: String, body: Box<Node> },
+    /// A commutative diagram. It is always a whole display formula.
+    Cd(Box<cd::Cd>),
 }
 
 impl Node {
@@ -154,6 +158,7 @@ impl Node {
                 v
             }
             Node::Matrix { rows, .. } => rows.iter().flatten().collect(),
+            Node::Cd(c) => c.parts(),
             _ => vec![],
         }
     }
@@ -174,6 +179,14 @@ impl Node {
 }
 
 impl Math {
+    /// The diagram, when the formula is one.
+    pub fn diagram(&self) -> Option<&cd::Cd> {
+        match &self.node {
+            Node::Cd(c) => Some(c),
+            _ => None,
+        }
+    }
+
     /// Linear text reading of the formula, for alt text and plain contexts.
     pub fn plain(&self) -> String {
         let mut s = String::new();
@@ -291,5 +304,6 @@ fn plain(n: &Node, s: &mut String) {
                 s.push(' ')
             }
         }
+        Node::Cd(c) => *s += &c.describe(),
     }
 }

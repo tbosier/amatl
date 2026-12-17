@@ -1,5 +1,6 @@
 //! Amatl backends. Each one reads the checked document and nothing else.
 
+mod cd;
 pub mod html;
 pub mod pdf;
 mod plan;
@@ -143,6 +144,94 @@ mod tests {
         let (pdf, diags) = crate::pdf::pdf(&d).expect("the PDF compiles");
         assert!(pdf.starts_with(b"%PDF"));
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    const SQUARE: &str = "$$\n\\begin{tikzcd}\nA \\arrow[r, \"f\"] \\arrow[d, \"g\"'] & B \\arrow[d, \"h\"] \\\\\nC \\arrow[r, \"k\"', dashed] & X \\times_S Y\n\\end{tikzcd}\n$$ {#eq:square}\n";
+
+    #[test]
+    fn a_diagram_in_the_web_page() {
+        let h = crate::html::render(&doc(&format!("See [@eq:square].\n\n{SQUARE}")));
+        let d = &h[h.find("<div class=\"eq\" id=\"eq:square\">").unwrap()..];
+        let d = &d[..d.find("<span class=\"eqn\">(1)</span></div>").expect("numbered")];
+        assert!(d.contains("role=\"img\" aria-label=\"Diagram with 2 rows and 2 columns. Row 1: A, B. Row 2: C, X"));
+        assert!(d.contains("f from A to B; g from A to C; h from B to X"));
+        assert_eq!(d.matches("<math>").count(), 8);
+        assert_eq!(d.matches("<g data-key=").count(), 4);
+        assert_eq!(d.matches("stroke-dasharray").count(), 1);
+        assert!(!d.contains("NaN") && !d.contains("inf"));
+    }
+
+    #[test]
+    fn a_diagram_in_the_pdf_has_a_description() {
+        let d = doc(SQUARE);
+        let (pdf, diags) = crate::pdf::pdf(&d).expect("the PDF compiles");
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(pdf.starts_with(b"%PDF"));
+        // The alternative text is in the file, as UTF-16 in hex.
+        let hex: String = "Diagram with 2 rows and 2 columns. Row 1: A, B.".encode_utf16().map(|u| format!("{u:04X}")).collect();
+        let alt = format!("/Alt<FEFF{hex}");
+        assert!(pdf.windows(alt.len()).any(|w| w == alt.as_bytes()));
+        assert!(!crate::pdf::source(&d).0.contains("NaN"));
+    }
+
+    #[test]
+    fn every_kind_of_arrow_compiles() {
+        let body = r#"A \arrow[r, Rightarrow, "\alpha"] \arrow[d, equal] \arrow[loop, "e"] & {} \arrow[r, mapsto, shift left=2] \arrow[d, hook', bend left] & C \arrow[d, dash, dotted] \\ D \arrow[r, leftrightarrow, "\sim"] \arrow[ur, two heads, "u" description] \arrow[rr, bend right=50, tail, "\text{a \# b}"'] & E \arrow[r, hook, dashed, crossing over] & \begin{pmatrix} a & b \\ c & \key{d}{d} \end{pmatrix} \arrow[ul, phantom, "\lrcorner", very near start]"#;
+        let d = doc(&format!("$$\\begin{{tikzcd}}{body}\\end{{tikzcd}}$$\n"));
+        let (_, diags) = crate::pdf::pdf(&d).expect("the PDF compiles");
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(crate::html::render(&d).contains("corner mark at"));
+    }
+
+    #[test]
+    fn a_diagram_that_must_shrink_too_far_gets_a_warning() {
+        let cells = vec!["X_1 \\times X_2 \\arrow[r]"; 14].join(" & ");
+        let d = doc(&format!("$$\\begin{{tikzcd}}{cells} & Z\\end{{tikzcd}}$$\n"));
+        let (_, diags) = crate::pdf::pdf(&d).unwrap();
+        assert!(diags.iter().any(|x| x.code == "N406" && x.span.is_some()), "{diags:?}");
+    }
+
+    #[test]
+    fn a_diagram_on_a_slide_is_shapes_and_equations() {
+        let d = doc(&format!("---\nkind: deck\n---\n\n# T\n\n{SQUARE}"));
+        let (bytes, warnings) = crate::pptx::pptx(&d).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let f = unzip(&bytes);
+        let s = f.iter().filter(|(k, _)| k.starts_with("ppt/slides/slide")).map(|(_, v)| v).find(|v| v.contains("Diagram with 2 rows")).expect("described");
+        assert_eq!(s.matches("<a14:m>").count(), 8, "each object and label is an equation");
+        // Four shafts and four tips.
+        assert_eq!(s.matches("<a:custGeom>").count(), 8);
+        assert!(s.contains("<a:prstDash val=\"dash\"/>") && s.contains(">(1)<"));
+    }
+
+    #[test]
+    fn a_diagram_inside_a_theorem_warns_in_powerpoint() {
+        let d = doc(&format!("---\nkind: deck\n---\n\n# T\n\n::: theorem\nIt commutes.\n\n{SQUARE}:::\n"));
+        let (_, warnings) = crate::pptx::pptx(&d).unwrap();
+        assert!(warnings.iter().any(|w| w.code == "N403" && w.message.contains("commutative diagram")), "{warnings:?}");
+        // The words keep the number that references point to.
+        let f = unzip(&crate::pptx::pptx(&d).unwrap().0);
+        assert!(f.iter().any(|(k, v)| k.starts_with("ppt/slides/slide") && v.contains("Diagram with 2 rows") && v.contains("(1)")));
+    }
+
+    #[test]
+    fn a_diagram_in_a_line_of_text_is_an_error() {
+        for t in ["Text $\\begin{tikzcd} A \\end{tikzcd}$ here.\n", "| a | b |\n|---|---|\n| $$\\begin{tikzcd} A \\end{tikzcd}$$ | x |\n"] {
+            let d = Diags::default();
+            amatl_core::compile(t, &NoFiles, None, &d);
+            let v = d.take();
+            assert!(v.iter().any(|x| x.code == "N302" && x.message.contains("does not fit") && x.span.is_some()), "{t}: {v:?}");
+        }
+    }
+
+    /// A part that appears in both frames has the same key in both.
+    #[test]
+    fn diagram_parts_have_keys_for_morph() {
+        let f = |b: &str| format!("::: frame\n$$\n\\begin{{tikzcd}}{b}\\end{{tikzcd}}\n$$\n:::\n");
+        let h = crate::html::render(&doc(&format!(":::: animation {{transition=morph}}\n{}{}::::\n", f("A \\rar[\"f\"] & A"), f("A \\rar[\"f\"] & A \\rar & B"))));
+        for k in ["cd A", "cd A-2", "cd A &gt; A: f"] {
+            assert_eq!(h.matches(&format!("data-key=\"{k}\"")).count(), 2, "{k}");
+        }
     }
 }
 

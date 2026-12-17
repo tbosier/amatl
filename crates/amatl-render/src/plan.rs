@@ -57,6 +57,14 @@ fn measure(b: &Block, width: f64) -> (f64, usize, f64) {
             (h + BODY * 1.2 + 28.0, n, c)
         }
         BlockKind::Code { text, .. } => (text.lines().count() as f64 * BODY * 0.72 * 1.35 + 24.0 + GAP, 0, 0.0),
+        BlockKind::Math { math, .. } if math.diagram().is_some() => {
+            // As the slide writer sizes it, without the room for a number.
+            let h = math.diagram().map_or(0.0, |c| {
+                let d = crate::cd::drawing(c);
+                d.h * (BODY * crate::cd::slide_scale(&d)).min(width / d.w.max(0.01))
+            });
+            (h + GAP, 0, 0.0)
+        }
         BlockKind::Math { .. } => (BODY * 2.6 + GAP, 0, 0.0),
         BlockKind::Table { table, caption, number } => ((table.rows.len() + usize::from(!table.head.is_empty())) as f64 * 39.0 + GAP + cap(caption, number), 0, 0.0),
         BlockKind::Visual { visual, caption, number } => {

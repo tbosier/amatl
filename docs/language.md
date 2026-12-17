@@ -114,6 +114,72 @@ such as `\Pr` and `\log`, accents, `\left( ... \right)`, `matrix`,
 `\key{name}{...}` gives part of a formula an identity that animation frames
 share, so the part moves instead of fading (see Animation).
 
+### Commutative diagrams
+
+A `tikzcd` environment draws a commutative diagram. It takes a subset of the
+LaTeX package tikz-cd, and it must be the whole display formula:
+
+```markdown
+$$
+\begin{tikzcd}
+A \arrow[r, "f"] \arrow[d, "g"'] & B \arrow[d, "h"] \\
+C \arrow[r, "k"', dashed]        & D
+\end{tikzcd}
+$$ {#eq:square}
+```
+
+Cells are separated by `&` and rows by `\\`. A cell holds any math listed
+above, or nothing. `\\[1em]` adds space below a row.
+
+Write arrows in the cell where they start. The letters `r`, `l`, `u` and `d`
+say where the arrow goes: `\arrow[drr]` ends one row down and two columns to
+the right. `\ar[...]` is the same command, and `\rar`, `\dar`, `\drar` and
+so on carry the direction in their name, with options if you need them:
+`\rar["f"]`. You can also give the ends as `from=1-1, to=2-3`, a row and a
+column counted from 1.
+
+| Arrow option | Meaning |
+|---|---|
+| `"f"` | a label on the left of the arrow as it travels. Put braces around a label with quotes in it. An arrow can have several labels |
+| `"f"'`, `swap` | the label goes on the other side |
+| `"f" description` | the label sits on the arrow, which opens to make room |
+| `"f" near start`, `near end`, `very near start`, `very near end`, `at start`, `at end`, `midway`, `pos=0.3` | where the label goes along the arrow. After a label these apply to that label, and on their own they apply to all labels of the arrow |
+| `dashed`, `dotted` | line style |
+| `hook`, `hook'`, `tail`, `mapsto` | how the arrow starts |
+| `two heads`, `no head` | how it ends |
+| `dash` | a line with no tips |
+| `equal`, `Rightarrow`, `Leftarrow`, `Leftrightarrow` | a double line, with no tip or with tips |
+| `leftarrow`, `leftrightarrow` | a single line with the tip at the start or at both ends |
+| `bend left`, `bend right`, `bend left=45` | a curve, in degrees up to 90 (30 if you give no number) |
+| `shift left`, `shift right`, `shift left=2` | move the arrow sideways, for parallel pairs |
+| `loop above`, `loop below`, `loop left`, `loop right` | an arrow from an object to itself. `loop` means `loop above` |
+| `crossing over` | open a gap in arrows written earlier where this one crosses them |
+| `phantom` | draw no arrow, only its labels, centered on the path and at the size of the objects |
+| `draw=none` | draw no arrow, and leave its labels beside the path |
+
+The tikz-cd names `hookrightarrow`, `twoheadrightarrow`, `rightarrowtail`,
+`maps to` and `equals` work too. Any other option is an error
+that names it. The old form with braces, `\arrow{r}{f}`, is also an error.
+
+For a pullback corner, write
+`\arrow[dr, phantom, "\lrcorner", very near start]`. The corners `\ulcorner`,
+`\urcorner` and `\llcorner` work the same way.
+
+After `\begin{tikzcd}`, `[column sep=large, row sep=small]` sets the
+distances, and `sep` sets both. The names are `tiny`, `small`, `scriptsize`,
+`normal`, `large` and `huge`, or give a length such as `3em`. Where a label
+would hit another arrow or another arrow's label, the gap grows to fit it.
+Two labels of the same arrow can still overlap if you put them in the same
+place.
+
+Objects and arrows that appear in two frames of an animation move between
+them with `transition=morph`. An object written twice, such as two cells
+holding $A$, is matched in reading order. A diagram has at most 30 rows, 30 columns and
+200 arrows.
+
+The compiler writes a description for screen readers, such as "f from A to B;
+k (dashed) from C to D".
+
 ## Citations
 
 Set `bibliography:` to a BibTeX file and cite by key:

@@ -10,6 +10,7 @@ labels and references agree across all of them.
 |---|---|---|---|
 | Text, lists, links | yes | yes | yes, as editable text |
 | Math | typeset by Typst | MathML, no script needed | display equations as Office Math (editable), with a picture for viewers that lack it; inline math, and equations inside callouts and theorems, as Office Math with a text fallback; math in tables as text with italic letters and raised or lowered scripts |
+| Commutative diagrams | vector arrows under typeset math; one wider than the column or taller than the page shrinks to fit, with warning N406 when the width makes it shrink below half size | SVG arrows under MathML, placed by the compiler, no script needed; one wider than the screen shrinks, then scrolls | native shapes, with an Office Math equation for each object and label; inside a callout, theorem, quote or list the diagram is replaced by a description in words, with warning N403 |
 | Numbered equations and references | yes, as links | yes, as links | yes, as text without a link |
 | Theorems, proofs, callouts | yes | yes | yes, as text; a chart, table, image or animation inside one (or inside a quote or list) is left out, with warning N403 |
 | Tables | yes | yes | native tables |
@@ -52,6 +53,11 @@ What we have checked, and what we have not:
   (Office Math and Morph) are written to Microsoft's published
   specification, but no schema check covers them. The deck was opened in
   macOS Quick Look and in Keynote, and every slide was looked at.
+- Commutative diagrams: looked at in the PDF, in Chrome at 1200 and 390
+  pixels, and in Quick Look for PowerPoint. The compiler sizes each object
+  and label with the bundled math font. In Chrome, the widths of 227
+  objects and labels were within 0.25em of those sizes, and 186 of them
+  within 0.1em. Morph between diagrams in PowerPoint has not been checked.
 - Not yet checked: Microsoft PowerPoint itself, and the Morph transition,
   which only PowerPoint plays. If you open a deck in PowerPoint and
   something is off, please file an issue with the file.

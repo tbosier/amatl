@@ -418,7 +418,14 @@ impl W<'_> {
                     Some(n) => format!("<span class=\"eqn\">({n})</span>"),
                     None => String::new(),
                 };
-                let _ = writeln!(o, "<div class=\"eq\"{id}>{}{n}</div>", mathml::write(math, true));
+                let body = match math.diagram() {
+                    Some(c) => {
+                        let d = crate::cd::drawing(c);
+                        crate::cd::html(c, &d, if self.deck { crate::cd::slide_scale(&d) } else { 1.0 })
+                    }
+                    None => mathml::write(math, true),
+                };
+                let _ = writeln!(o, "<div class=\"eq\"{id}>{body}{n}</div>");
             }
             BlockKind::Image { asset, alt, caption, number, width } => {
                 let style = match width {
