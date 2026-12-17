@@ -59,9 +59,14 @@ math{font-family:var(--math);font-size:1.04em}
 mrow.ol{border-top:.065em solid currentColor;padding-top:.08em}
 mrow.ul{border-bottom:.065em solid currentColor;padding-bottom:.08em}
 mrow.bx{border:.065em solid currentColor;padding:.18em .3em}
-mtable.al mtd:nth-child(odd){text-align:right;padding-right:0}
-mtable.al mtd:nth-child(even){text-align:left;padding-left:0}
-mtable.cs mtd{text-align:left;padding-right:1.1em}
+mtable.al>mtr>mtd:nth-child(odd){text-align:right;padding-right:0}
+mtable.al>mtr>mtd:nth-child(even){text-align:left;padding-left:0}
+mtable.cs>mtr>mtd{text-align:left;padding-right:1.1em}
+mtable.ir{math-depth:0}
+mtable.ir>mtr>mtd{vertical-align:bottom;padding:0 .9em}
+mtable.ir>mtr>mtd:first-child{padding-left:0}
+mtable.ir>mtr>mtd:last-child{padding-right:0}
+mrow.il{font-size:.8em}
 
 /* Figures, tables and captions. Captions sit in the sans, quieter. */
 figure{margin:2.1em 0;scroll-margin-top:1.5rem}

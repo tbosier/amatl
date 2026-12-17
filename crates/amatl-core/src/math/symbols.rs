@@ -63,16 +63,111 @@ pub const SYMBOLS: &[(&str, &str, Class)] = &[
     ("rceil", "⌉", Close), ("lbrace", "{", Open), ("rbrace", "}", Close), ("lvert", "|", Open), ("rvert", "|", Close),
     ("lVert", "‖", Open), ("rVert", "‖", Close), ("vert", "|", Ord), ("Vert", "‖", Ord), ("backslash", "\\", Ord),
     ("colon", ":", Punct),
+    // amssymb and friends: letters and shapes
+    ("Box", "□", Ord), ("Diamond", "◇", Ord), ("lozenge", "◊", Ord), ("blacklozenge", "⧫", Ord), ("bigstar", "★", Ord),
+    ("triangledown", "▿", Ord), ("blacktriangle", "▴", Ord), ("blacktriangledown", "▾", Ord), ("wp", "℘", Ord),
+    ("mho", "℧", Ord), ("Finv", "Ⅎ", Ord), ("Game", "⅁", Ord), ("beth", "ℶ", Ord), ("gimel", "ℷ", Ord),
+    ("daleth", "ℸ", Ord), ("eth", "ð", Ord), ("digamma", "ϝ", Ord), ("varkappa", "ϰ", Ord), ("hslash", "ℏ", Ord),
+    ("Bbbk", "𝕜", Ord), ("complement", "∁", Ord), ("measuredangle", "∡", Ord), ("sphericalangle", "∢", Ord),
+    ("surd", "√", Ord), ("backprime", "‵", Ord), ("natural", "♮", Ord), ("flat", "♭", Ord), ("sharp", "♯", Ord),
+    ("clubsuit", "♣", Ord), ("diamondsuit", "♢", Ord), ("heartsuit", "♡", Ord), ("spadesuit", "♠", Ord),
+    ("checkmark", "✓", Ord), ("maltese", "✠", Ord), ("circledS", "Ⓢ", Ord), ("circledR", "®", Ord),
+    ("iddots", "⋰", Ord), ("adots", "⋰", Ord), ("dotsm", "⋯", Ord), ("dotsi", "⋯", Ord),
+    ("dotso", "…", Ord), ("varGamma", "𝛤", Ord), ("varDelta", "𝛥", Ord),
+    ("varTheta", "𝛩", Ord), ("varLambda", "𝛬", Ord), ("varXi", "𝛯", Ord), ("varPi", "𝛱", Ord), ("varSigma", "𝛴", Ord),
+    ("varUpsilon", "𝛶", Ord), ("varPhi", "𝛷", Ord), ("varPsi", "𝛹", Ord), ("varOmega", "𝛺", Ord),
+    // amssymb and friends: binary operators
+    ("triangleleft", "◁", Bin), ("triangleright", "▷", Bin), ("bigtriangleup", "△", Bin), ("bigtriangledown", "▽", Bin),
+    ("lhd", "⊲", Bin), ("rhd", "⊳", Bin), ("unlhd", "⊴", Bin), ("unrhd", "⊵", Bin), ("bigcirc", "◯", Bin),
+    ("ddagger", "‡", Bin), ("uplus", "⊎", Bin), ("amalg", "⨿", Bin), ("oslash", "⊘", Bin), ("circledcirc", "⊚", Bin),
+    ("circledast", "⊛", Bin), ("circleddash", "⊝", Bin), ("boxplus", "⊞", Bin), ("boxminus", "⊟", Bin),
+    ("boxtimes", "⊠", Bin), ("boxdot", "⊡", Bin), ("ltimes", "⋉", Bin), ("rtimes", "⋊", Bin),
+    ("leftthreetimes", "⋋", Bin), ("rightthreetimes", "⋌", Bin), ("curlyvee", "⋎", Bin), ("curlywedge", "⋏", Bin),
+    ("barwedge", "⊼", Bin), ("veebar", "⊻", Bin), ("doublebarwedge", "⩞", Bin), ("Cup", "⋓", Bin), ("Cap", "⋒", Bin),
+    ("doublecup", "⋓", Bin), ("doublecap", "⋒", Bin), ("dotplus", "∔", Bin), ("intercal", "⊺", Bin),
+    ("divideontimes", "⋇", Bin), ("smallsetminus", "∖", Bin), ("centerdot", "⋅", Bin), ("parr", "⅋", Bin),
+    ("with", "&", Bin),
+    // Order
+    ("leqslant", "⩽", Rel), ("geqslant", "⩾", Rel), ("leqq", "≦", Rel), ("geqq", "≧", Rel), ("eqslantless", "⪕", Rel),
+    ("eqslantgtr", "⪖", Rel), ("lessapprox", "⪅", Rel), ("gtrapprox", "⪆", Rel), ("lessgtr", "≶", Rel),
+    ("gtrless", "≷", Rel), ("lesseqgtr", "⋚", Rel), ("gtreqless", "⋛", Rel), ("lesseqqgtr", "⪋", Rel),
+    ("gtreqqless", "⪌", Rel), ("lessdot", "⋖", Rel), ("gtrdot", "⋗", Rel), ("lll", "⋘", Rel), ("ggg", "⋙", Rel),
+    ("preccurlyeq", "≼", Rel), ("succcurlyeq", "≽", Rel), ("curlyeqprec", "⋞", Rel), ("curlyeqsucc", "⋟", Rel),
+    ("precsim", "≾", Rel), ("succsim", "≿", Rel), ("precapprox", "⪷", Rel), ("succapprox", "⪸", Rel),
+    ("nless", "≮", Rel), ("ngtr", "≯", Rel), ("nleq", "≰", Rel), ("ngeq", "≱", Rel), ("nprec", "⊀", Rel),
+    ("nsucc", "⊁", Rel), ("npreceq", "⋠", Rel), ("nsucceq", "⋡", Rel), ("lneq", "⪇", Rel), ("gneq", "⪈", Rel),
+    ("lneqq", "≨", Rel), ("gneqq", "≩", Rel), ("lnsim", "⋦", Rel), ("gnsim", "⋧", Rel), ("lnapprox", "⪉", Rel),
+    ("gnapprox", "⪊", Rel), ("precneqq", "⪵", Rel), ("succneqq", "⪶", Rel), ("precnsim", "⋨", Rel),
+    ("succnsim", "⋩", Rel), ("precnapprox", "⪹", Rel), ("succnapprox", "⪺", Rel), ("vartriangle", "▵", Rel),
+    ("vartriangleleft", "⊲", Rel), ("vartriangleright", "⊳", Rel), ("trianglelefteq", "⊴", Rel),
+    ("trianglerighteq", "⊵", Rel), ("ntriangleleft", "⋪", Rel), ("ntriangleright", "⋫", Rel),
+    ("ntrianglelefteq", "⋬", Rel), ("ntrianglerighteq", "⋭", Rel), ("blacktriangleleft", "◂", Rel),
+    ("blacktriangleright", "▸", Rel),
+    // Sets
+    ("owns", "∋", Rel), ("notni", "∌", Rel), ("sqsubset", "⊏", Rel), ("sqsupset", "⊐", Rel), ("sqsubseteq", "⊑", Rel),
+    ("sqsupseteq", "⊒", Rel), ("nsqsubseteq", "⋢", Rel), ("nsqsupseteq", "⋣", Rel), ("sqsubsetneq", "⋤", Rel),
+    ("sqsupsetneq", "⋥", Rel), ("Subset", "⋐", Rel), ("Supset", "⋑", Rel), ("subseteqq", "⫅", Rel),
+    ("supseteqq", "⫆", Rel), ("nsubset", "⊄", Rel), ("nsupset", "⊅", Rel), ("nsubseteq", "⊈", Rel),
+    ("nsupseteq", "⊉", Rel), ("subsetneqq", "⫋", Rel), ("supsetneqq", "⫌", Rel),
+    // Turnstiles
+    ("vDash", "⊨", Rel), ("Vdash", "⊩", Rel), ("Vvdash", "⊪", Rel), ("VDash", "⊫", Rel), ("nvdash", "⊬", Rel),
+    ("nvDash", "⊭", Rel), ("nmodels", "⊭", Rel), ("nVdash", "⊮", Rel), ("nVDash", "⊯", Rel), ("dashVdash", "⟚", Rel),
+    // Likeness and other relations
+    ("nsim", "≁", Rel), ("ncong", "≇", Rel), ("nequiv", "≢", Rel), ("nparallel", "∦", Rel), ("approxeq", "≊", Rel),
+    ("backsim", "∽", Rel), ("backsimeq", "⋍", Rel), ("eqsim", "≂", Rel), ("bumpeq", "≏", Rel), ("Bumpeq", "≎", Rel),
+    ("doteqdot", "≑", Rel), ("Doteq", "≑", Rel), ("fallingdotseq", "≒", Rel), ("risingdotseq", "≓", Rel),
+    ("circeq", "≗", Rel), ("eqcirc", "≖", Rel), ("between", "≬", Rel), ("pitchfork", "⋔", Rel), ("because", "∵", Rel),
+    ("therefore", "∴", Rel), ("bowtie", "⋈", Rel), ("Join", "⋈", Rel), ("smile", "⌣", Rel), ("frown", "⌢", Rel),
+    ("backepsilon", "϶", Rel), ("multimap", "⊸", Rel), ("eqqcolon", "≕", Rel), ("coloneq", "≔", Rel),
+    ("Coloneqq", "::=", Rel), ("dblcolon", "∷", Rel),
+    // amssymb names that differ from another sign only in size or weight
+    ("shortmid", "∣", Rel), ("shortparallel", "∥", Rel), ("nshortmid", "∤", Rel), ("nshortparallel", "∦", Rel),
+    ("thicksim", "∼", Rel), ("thickapprox", "≈", Rel), ("varpropto", "∝", Rel), ("smallsmile", "⌣", Rel),
+    ("smallfrown", "⌢", Rel),
+    // Arrows
+    ("hookleftarrow", "↩", Rel), ("twoheadrightarrow", "↠", Rel), ("twoheadleftarrow", "↞", Rel),
+    ("rightarrowtail", "↣", Rel), ("leftarrowtail", "↢", Rel), ("rightrightarrows", "⇉", Rel),
+    ("leftleftarrows", "⇇", Rel), ("upuparrows", "⇈", Rel), ("downdownarrows", "⇊", Rel), ("rightleftarrows", "⇄", Rel),
+    ("leftrightarrows", "⇆", Rel), ("leftharpoonup", "↼", Rel), ("leftharpoondown", "↽", Rel),
+    ("rightharpoondown", "⇁", Rel), ("leftrightharpoons", "⇋", Rel), ("upharpoonright", "↾", Rel),
+    ("restriction", "↾", Rel), ("upharpoonleft", "↿", Rel), ("downharpoonright", "⇂", Rel),
+    ("downharpoonleft", "⇃", Rel), ("Rrightarrow", "⇛", Rel), ("Lleftarrow", "⇚", Rel), ("Uparrow", "⇑", Rel),
+    ("Downarrow", "⇓", Rel), ("updownarrow", "↕", Rel), ("Updownarrow", "⇕", Rel), ("nwarrow", "↖", Rel),
+    ("swarrow", "↙", Rel), ("longleftrightarrow", "⟷", Rel), ("Longleftarrow", "⟸", Rel),
+    ("Longleftrightarrow", "⟺", Rel), ("longmapsto", "⟼", Rel), ("mapsfrom", "↤", Rel), ("rightsquigarrow", "⇝", Rel),
+    ("leftrightsquigarrow", "↭", Rel), ("curvearrowright", "↷", Rel), ("curvearrowleft", "↶", Rel),
+    ("circlearrowright", "↻", Rel), ("circlearrowleft", "↺", Rel), ("looparrowright", "↬", Rel),
+    ("looparrowleft", "↫", Rel), ("Lsh", "↰", Rel), ("Rsh", "↱", Rel), ("dashrightarrow", "⇢", Rel),
+    ("dasharrow", "⇢", Rel), ("dashleftarrow", "⇠", Rel), ("nrightarrow", "↛", Rel), ("nleftarrow", "↚", Rel),
+    ("nleftrightarrow", "↮", Rel), ("nRightarrow", "⇏", Rel), ("nLeftarrow", "⇍", Rel), ("nLeftrightarrow", "⇎", Rel),
+    // More large operators and delimiters
+    ("bigodot", "⨀", Op), ("biguplus", "⨄", Op), ("bigsqcap", "⨅", Op), ("iiiint", "⨌", Op), ("oiint", "∯", Op),
+    ("oiiint", "∰", Op), ("ulcorner", "⌜", Open), ("urcorner", "⌝", Close), ("llcorner", "⌞", Open),
+    ("lrcorner", "⌟", Close), ("llbracket", "⟦", Open), ("rrbracket", "⟧", Close), ("lgroup", "⟮", Open),
+    ("rgroup", "⟯", Close), ("lmoustache", "⎰", Open), ("rmoustache", "⎱", Close), ("lbrack", "[", Open),
+    ("rbrack", "]", Close),
+];
+
+/// Names people know from LaTeX packages that Unicode has no character for, or
+/// that the math font cannot draw, with the nearest thing to write instead.
+pub const NO_GLYPH: &[(&str, &str)] = &[
+    ("nleqslant", "\\nleq"), ("ngeqslant", "\\ngeq"), ("nleqq", "\\nleq"), ("ngeqq", "\\ngeq"),
+    ("nsubseteqq", "\\nsubseteq"), ("nsupseteqq", "\\nsupseteq"), ("lvertneqq", "\\lneqq"), ("gvertneqq", "\\gneqq"),
+    ("varsubsetneq", "\\subsetneq"), ("varsupsetneq", "\\supsetneq"), ("varsubsetneqq", "\\subsetneqq"),
+    ("varsupsetneqq", "\\supsetneqq"), ("diagup", "/"), ("diagdown", "\\backslash"), ("dashV", "\\dashv"),
+    ("fatsemi", ";"), ("sslash", "/\\!/"), ("interleave", "\\parallel"), ("lBrace", "\\{"), ("rBrace", "\\}"),
+    ("strictif", ""), ("boxright", ""), ("Dashv", ""), ("DashV", ""), ("Perp", ""), ("pfun", ""), ("lightning", ""),
 ];
 
 pub const FUNCS: &[(&str, &str, bool)] = &[
     ("sin", "sin", false), ("cos", "cos", false), ("tan", "tan", false), ("sec", "sec", false), ("csc", "csc", false),
-    ("cot", "cot", false), ("arcsin", "arcsin", false), ("arccos", "arccos", false), ("arctan", "arctan", false),
+    ("cot", "cot", false), ("coth", "coth", false), ("arcsin", "arcsin", false), ("arccos", "arccos", false), ("arctan", "arctan", false),
     ("sinh", "sinh", false), ("cosh", "cosh", false), ("tanh", "tanh", false), ("exp", "exp", false),
     ("log", "log", false), ("ln", "ln", false), ("lg", "lg", false), ("det", "det", true), ("dim", "dim", false),
     ("ker", "ker", false), ("hom", "hom", false), ("arg", "arg", false), ("deg", "deg", false), ("gcd", "gcd", true),
     ("lim", "lim", true), ("limsup", "lim sup", true), ("liminf", "lim inf", true), ("max", "max", true),
     ("min", "min", true), ("sup", "sup", true), ("inf", "inf", true), ("Pr", "Pr", true),
+    ("injlim", "inj lim", true), ("projlim", "proj lim", true),
 ];
 
 pub fn symbol(name: &str) -> Option<(&'static str, Class)> {
@@ -83,11 +178,24 @@ pub fn func(name: &str) -> Option<(&'static str, bool)> {
     FUNCS.iter().find(|s| s.0 == name).map(|s| (s.1, s.2))
 }
 
+/// Signs with a line through them, for `\not`.
+const NEGATED: &[(&str, &str)] = &[
+    ("=", "≠"), ("<", "≮"), (">", "≯"), ("≤", "≰"), ("≥", "≱"), ("≡", "≢"), ("∼", "≁"), ("≃", "≄"), ("≅", "≇"), ("≈", "≉"),
+    ("≍", "≭"), ("≲", "≴"), ("≳", "≵"), ("≶", "≸"), ("≷", "≹"), ("≺", "⊀"), ("≻", "⊁"), ("≼", "⋠"), ("≽", "⋡"), ("∈", "∉"),
+    ("∋", "∌"), ("∃", "∄"), ("⊂", "⊄"), ("⊃", "⊅"), ("⊆", "⊈"), ("⊇", "⊉"), ("⊑", "⋢"), ("⊒", "⋣"), ("⊲", "⋪"), ("⊳", "⋫"),
+    ("⊴", "⋬"), ("⊵", "⋭"), ("∣", "∤"), ("|", "∤"), ("∥", "∦"), ("‖", "∦"), ("⊢", "⊬"), ("⊨", "⊭"), ("⊩", "⊮"), ("⊫", "⊯"), ("→", "↛"),
+    ("←", "↚"), ("↔", "↮"), ("⇒", "⇏"), ("⇐", "⇍"), ("⇔", "⇎"),
+];
+
+pub fn negated(t: &str) -> Option<&'static str> {
+    NEGATED.iter().find(|n| n.0 == t).map(|n| n.1)
+}
+
 /// Class of a character typed directly.
 pub fn char_class(c: char) -> Class {
     match c {
         '+' | '−' | '*' | '×' | '·' | '⋅' | '÷' | '±' => Bin,
-        '=' | '<' | '>' | ':' | '≤' | '≥' | '≠' | '≈' | '∈' | '→' | '∼' => Rel,
+        '=' | '<' | '>' | ':' | '≤' | '≥' | '≠' | '≈' | '∈' | '→' | '∼' | '⊲' | '⊳' | '⊴' | '⊵' => Rel,
         '(' | '[' => Open,
         ')' | ']' => Close,
         ',' | ';' => Punct,
@@ -194,5 +302,8 @@ pub const STRUCTURE: &[&str] = &[
     "widetilde", "bar", "vec", "dot", "ddot", "breve", "check", "acute", "grave", "overline", "underline",
     "overbrace", "underbrace", "overset", "underset", "stackrel", "substack", "boxed", "begin", "end", "limits",
     "nolimits", "displaystyle", "textstyle", "quad", "qquad", "big", "Big", "bigg", "Bigg", "key", "not", "bigl",
-    "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "textbf", "textit", "textrm", "pmod", "bmod", "hspace",
+    "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "textbf", "textit", "textrm", "pmod", "bmod", "xrightarrow",
+    "xleftarrow", "xleftrightarrow", "xRightarrow", "xLeftarrow", "xLeftrightarrow", "xhookrightarrow",
+    "xhookleftarrow", "xmapsto", "mathrel", "mathbin", "mathop", "mathord", "mathopen", "mathclose", "mathpunct",
+    "ensuremath", "inferrule",
 ];

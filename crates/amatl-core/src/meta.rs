@@ -1,6 +1,7 @@
 //! Front matter: plain data, strictly checked.
 
 use crate::diag::{suggest, Diagnostic, Diags};
+use crate::math::macros::{self, Macros};
 use crate::theme::{self, Ink};
 use serde_yaml_ng::Value;
 
@@ -56,6 +57,8 @@ pub struct Meta {
     pub four_by_three: bool,
     pub pptx_safe_fonts: bool,
     pub keywords: Vec<String>,
+    /// The author's own math commands.
+    pub macros: Macros,
 }
 
 impl Meta {
@@ -87,13 +90,14 @@ impl Default for Meta {
             four_by_three: false,
             pptx_safe_fonts: false,
             keywords: vec![],
+            macros: Macros::default(),
         }
     }
 }
 
 const KEYS: &[&str] = &[
     "title", "subtitle", "author", "date", "language", "kind", "theme", "ink", "page", "numbering", "toc", "cover",
-    "title-slide", "bibliography", "citation-style", "aspect", "pptx-fonts", "keywords",
+    "title-slide", "bibliography", "citation-style", "aspect", "pptx-fonts", "keywords", "macros",
 ];
 
 /// Split `---` front matter from the body. Returns (yaml range, body offset).
@@ -133,9 +137,15 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
         diags.push(Diagnostic::error("N201", "front matter is larger than 64 KB").at(range.start..range.start + 3));
         return m;
     }
+    let region = block(text, &range, "macros");
+    let preamble = region.as_ref().filter(|r| r.0.starts_with(['|', '>'])).map(|r| r.1.clone());
     // Anchors, aliases and tags have no place in plain metadata.
     let mut pos = range.start;
     for line in yaml.split_inclusive('\n') {
+        if preamble.as_ref().is_some_and(|r| r.contains(&pos)) {
+            pos += line.len();
+            continue;
+        }
         let body = line.trim();
         let value = body.split_once(':').map_or(body, |x| x.1).trim().trim_start_matches("- ");
         if value.starts_with(['&', '*', '!']) {
@@ -144,6 +154,7 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
                     .at(pos..pos + line.trim_end().len())
                     .help("if the value starts with one of these characters, put it in quotes"),
             );
+            m.macros = if region.is_some() { Macros::unread() } else { Macros::default() };
             return m;
         }
         pos += line.len();
@@ -152,10 +163,19 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
         Ok(v) => v,
         Err(e) => {
             let at = e.location().map_or(0, |l| l.index().min(yaml.len()));
+            if region.is_some() {
+                m.macros = Macros::unread();
+            }
             diags.push(
                 Diagnostic::error("N203", format!("front matter is not valid YAML: {e}"))
                     .at(range.start + at..range.start + at + 1)
-                    .help("values that contain a colon need quotes, for example  title: \"Part 1: Results\""),
+                    .help(if e.to_string().contains("duplicate") {
+                        "give each key once"
+                    } else if region.is_some_and(|r| (r.1.start..=r.1.end).contains(&(range.start + at))) {
+                        macros::QUOTE
+                    } else {
+                        "values that contain a colon need quotes, for example  title: \"Part 1: Results\""
+                    }),
             );
             return m;
         }
@@ -299,6 +319,37 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
                 Value::Sequence(s) => m.keywords = s.iter().filter_map(scalar).collect(),
                 _ => m.keywords = text!().split(',').map(|s| s.trim().to_string()).collect(),
             },
+            "macros" => {
+                let (head, region) = region.clone().unwrap_or((String::new(), span.clone()));
+                let (found, problems) = match v {
+                    Value::String(_) if preamble.is_some() => macros::from_preamble(text, region),
+                    Value::Mapping(map) if head.is_empty() || head.starts_with('#') => {
+                        let entries: Vec<_> = map
+                            .iter()
+                            .map(|(k, v)| (k.as_str().map_or_else(|| scalar(k).unwrap_or_default(), str::to_string), v.as_str().map(str::to_string)))
+                            .collect();
+                        macros::from_map(&entries, text, region)
+                    }
+                    Value::Null => continue,
+                    _ => {
+                        m.macros = Macros::unread();
+                        diags.push(
+                            Diagnostic::error("N207", "`macros` should be a list of definitions, one to a line").at(span).help(
+                                "write  \\N: \\mathbb{N}  on an indented line under macros:, or  macros: |  with \\newcommand lines under it",
+                            ),
+                        );
+                        continue;
+                    }
+                };
+                m.macros = found;
+                for p in problems {
+                    let d = Diagnostic::error("N207", p.message).at(p.span);
+                    diags.push(match p.help {
+                        Some(h) => d.help(h),
+                        None => d,
+                    });
+                }
+            }
             _ => {
                 let mut d = Diagnostic::warning("N206", format!("unknown front matter key `{key}`")).at(span);
                 if let Some(s) = suggest(key, KEYS.iter().copied()) {
@@ -325,6 +376,27 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
         m.toc = matches!(m.kind, Kind::Report | Kind::Book);
     }
     m
+}
+
+/// The indented lines under a top-level key: what follows the colon on the
+/// key's own line, and where the lines are.
+fn block(text: &str, range: &std::ops::Range<usize>, key: &str) -> Option<(String, std::ops::Range<usize>)> {
+    let mut pos = range.start;
+    let mut found: Option<(String, std::ops::Range<usize>)> = None;
+    for line in text[range.clone()].split_inclusive('\n') {
+        let start = pos;
+        pos += line.len();
+        match &mut found {
+            Some(_) if !line.trim().is_empty() && !line.starts_with([' ', '\t']) => break,
+            Some((_, r)) => r.end = pos,
+            None => {
+                if let Some(head) = line.strip_prefix(key).and_then(|l| l.trim_start().strip_prefix(':')) {
+                    found = Some((head.trim().to_string(), start + line.len()..pos));
+                }
+            }
+        }
+    }
+    found
 }
 
 fn scalar(v: &Value) -> Option<String> {
@@ -396,6 +468,67 @@ mod tests {
     fn unknown_key_suggests() {
         let (_, d) = p("titel: x");
         assert_eq!(d[0].help.as_deref(), Some("did you mean `title`?"));
+    }
+
+    /// What YAML really does to a definition, form by form.
+    #[test]
+    fn macros_in_every_kind_of_yaml_text() {
+        for (line, tex, want) in [
+            (r"\N: \mathbb{N}", r"\N", "ℕ"),
+            (r"\N: \mathbb{N}  # the naturals", r"\N", "ℕ"),
+            (r"\norm: \|#1\|", r"\norm{x}", "‖x‖"),
+            (r"\set: '\{ #1 \}'", r"\set{x}", "{x}"),
+            (r#"\set: "\\{ #1 \\}""#, r"\set{x}", "{x}"),
+            (r"\abs: '|#1|'", r"\abs{x}", "|x|"),
+            (r"\defeq: \mathrel{:=}", r"a \defeq b", "a := b"),
+            (r"\D: '#1'''", r"\D{f}", "f^′"),
+        ] {
+            let (m, d) = p(&format!("macros:\n  {line}\ntitle: T"));
+            assert!(d.is_empty(), "{line}: {d:?}");
+            assert_eq!(m.title, "T");
+            assert_eq!(crate::math::parse_with(tex, &m.macros).unwrap().plain(), want, "{line}");
+        }
+        for (line, want) in [
+            (r"\set: \{ #1 \}", "comment"),
+            (r"\id: #1", "comment"),
+            (r"\abs: |#1|", "sign of its own"),
+            (r#"\N: "\mathbb{N}""#, "not valid YAML"),
+            (r#"\t: "\theta""#, "escape"),
+            (r#""\N": \mathbb{N}"#, "escape"),
+            (r"\x: {\mathbb N}", "not plain text"),
+            (r"\two: 2", "not plain text"),
+            (r"\x:", "not plain text"),
+            (r"\N: \\mathbb{N}", "line break"),
+            (r"N: \mathbb{N}", "start with a backslash"),
+            (r"\set{#1}: x", "not a macro name"),
+            (r"\f: 'a#2'", "uses #2 but not #1"),
+            (r"\alpha: x", "already a command"),
+            (r"\f: \f x", "uses itself"),
+        ] {
+            // A use of the macro adds no second error.
+            let t = format!("---\nmacros:\n  {line}\n---\n$\\set x \\id x \\abs x \\N \\t$\n");
+            let errs = crate::compile_errors(&t);
+            let d = &errs[0];
+            assert!(d.message.contains(want), "{line}: {d:?}");
+            let help = d.help.as_deref().unwrap_or("");
+            assert!(d.code == "N207" || help.contains("single quotes"), "{line}: {d:?}");
+            let at = d.span.clone().unwrap();
+            assert!(t[..at.start].lines().count() <= 3 && at.start >= 12, "{line}: {d:?}");
+        }
+        assert_eq!(crate::compile_errors("---\nmacros: {\\a: x}\n---\n$\\a$\n").len(), 1);
+    }
+
+    #[test]
+    fn macros_as_preamble_lines() {
+        let t = "macros: |\n  % notation: *, & and !\n  \\newcommand{\\N}{\\mathbb{N}} % naturals\n  \\DeclareMathOperator{\\cl}{cl}\n\n  \\renewcommand{\\phi}{\\varphi}\n  \\newcommand{\\st}{\\colon *}\nkind: notes";
+        let (m, d) = p(t);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(m.kind, Kind::Notes);
+        assert_eq!(crate::math::parse_with(r"\cl\N \phi", &m.macros).unwrap().plain(), "cl ℕφ");
+        let (_, d) = p("title: x\nmacros: |\n  \\newcommand{\\N}{\\mathbb{N}}\n  \\usepackage{tikz}\n");
+        assert_eq!(d.len(), 1);
+        let at = d[0].span.clone().unwrap();
+        assert_eq!(&format!("---\n{}", "title: x\nmacros: |\n  \\newcommand{\\N}{\\mathbb{N}}\n  \\usepackage{tikz}\n")[at], r"\usepackage{tikz}");
     }
 
     #[test]

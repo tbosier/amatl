@@ -26,6 +26,14 @@ pub struct Attr {
     pub span: Span,
 }
 
+impl Attr {
+    /// Where the value starts in the file.
+    fn value_at(&self, text: &str) -> usize {
+        let at = self.span.start + self.key.len() + 1;
+        at + usize::from(text[at.min(text.len())..].starts_with('"'))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Attrs {
     pub id: Option<(String, Span)>,
@@ -93,10 +101,11 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
                     let c = inner[i..].chars().next().unwrap();
                     i += c.len_utf8();
                     match c {
-                        '\\' if i < b.len() => {
-                            let n = inner[i..].chars().next().unwrap();
-                            v.push(n);
-                            i += n.len_utf8();
+                        // `\"` and `\\` are escapes. Any other backslash is
+                        // the author's, as in title="The set $\N$".
+                        '\\' if i < b.len() && matches!(b[i], b'"' | b'\\') => {
+                            v.push(b[i] as char);
+                            i += 1;
                         }
                         '"' => {
                             closed = true;
@@ -301,7 +310,7 @@ impl<'a> Parser<'a> {
                             let span = def_at..e;
                             (body, span)
                         };
-                        let blocks = self.md_string(&raws.0, raws.1.start);
+                        let blocks = self.md_string(&raws.0, def_at + close + 2);
                         if self.footnotes.contains_key(&label) {
                             self.err("N105", format!("footnote `{label}` is defined twice"), def_at..def_at + close + 2);
                         }
@@ -519,10 +528,17 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        match math::parse(src) {
-            Ok(m) => Some(Block { span, id, kind: BlockKind::Math { math: m, number: None } }),
+        let math = self.math(src, tex.start)?;
+        Some(Block { span, id, kind: BlockKind::Math { math, number: None } })
+    }
+
+    /// Every formula in a document is read here, with the author's macros.
+    /// `at` is where the text starts in the file.
+    fn math(&self, tex: &str, at: usize) -> Option<math::Math> {
+        match math::parse_with(tex, &self.meta.macros) {
+            Ok(m) => Some(m),
             Err(e) => {
-                let mut d = Diagnostic::error("N302", e.message).at(tex.start + e.span.start..tex.start + e.span.end);
+                let mut d = Diagnostic::error("N302", e.message).at(at + e.span.start..at + e.span.end);
                 if let Some(h) = e.help {
                     d = d.help(h);
                 }
@@ -585,7 +601,7 @@ impl<'a> Parser<'a> {
         }
         let title_inl = |p: &mut Self| -> Vec<Inline> {
             match attrs.attr("title") {
-                Some(t) => p.inline_string(&t.value, t.span.start),
+                Some(t) => p.inline_string(&t.value, t.value_at(p.text)),
                 None => vec![],
             }
         };
@@ -740,7 +756,7 @@ impl<'a> Parser<'a> {
         let blocks = self.blocks(body, depth + 1);
         let (visual, mut caption) = self.caption_of(blocks);
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_string(&c.value, c.value_at(self.text));
         }
         let alt = attrs.get("alt").unwrap_or("").to_string();
         if let Some(src) = attrs.attr("src") {
@@ -867,7 +883,7 @@ impl<'a> Parser<'a> {
         }
         let (_, mut caption) = self.caption_of(rest);
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_string(&c.value, c.value_at(self.text));
         }
         let grid = match (attrs.attr("data"), tables.len()) {
             (Some(d), 0) => {
@@ -996,7 +1012,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 let caption = match attrs.attr("caption") {
-                    Some(c) => self.inline_string(&c.value, c.span.start),
+                    Some(c) => self.inline_string(&c.value, c.value_at(self.text)),
                     None => vec![],
                 };
                 let uid = self.next_uid();
@@ -1039,7 +1055,7 @@ impl<'a> Parser<'a> {
             caption.extend(cap);
         }
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_string(&c.value, c.value_at(self.text));
         }
         if frames.len() < 2 {
             self.err("N153", "an animation needs at least two ::: frame blocks", name_span);
@@ -1342,18 +1358,8 @@ impl MdBuilder<'_, '_, '_> {
 
     fn math_block(&mut self, t: &str, range: &std::ops::Range<usize>) -> Option<Block> {
         let span = self.span(range);
-        let tex_at = span.start + 2;
-        match math::parse(t) {
-            Ok(m) => Some(Block { span, id: None, kind: BlockKind::Math { math: m, number: None } }),
-            Err(e) => {
-                let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
-                if let Some(h) = e.help {
-                    d = d.help(h);
-                }
-                self.p.diags.push(d);
-                None
-            }
-        }
+        let math = self.p.math(t, span.start + 2)?;
+        Some(Block { span, id: None, kind: BlockKind::Math { math, number: None } })
     }
 
     /// List items hold blocks; tight items hold bare text.
@@ -1507,32 +1513,16 @@ impl MdBuilder<'_, '_, '_> {
                 if after.is_some_and(|c| c.is_ascii_digit()) {
                     return vec![Inline::Text(self.src[range.clone()].to_string())];
                 }
-                match math::parse(t) {
-                    Ok(m) => vec![Inline::Math(m)],
-                    Err(e) => {
-                        let tex_at = span.start + 1;
-                        let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
-                        if let Some(h) = e.help {
-                            d = d.help(h);
-                        }
-                        self.p.diags.push(d);
-                        vec![Inline::Code(t.to_string())]
-                    }
+                match self.p.math(t, span.start + 1) {
+                    Some(m) => vec![Inline::Math(m)],
+                    None => vec![Inline::Code(t.to_string())],
                 }
             }
             Event::DisplayMath(t) => {
                 // Display math inside a paragraph is split out later.
-                match math::parse(t) {
-                    Ok(m) => vec![Inline::Image { asset: Box::new(AssetRef(display_marker(m))), alt: "\u{0}display".into() }],
-                    Err(e) => {
-                        let tex_at = span.start + 2;
-                        let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
-                        if let Some(h) = e.help {
-                            d = d.help(h);
-                        }
-                        self.p.diags.push(d);
-                        vec![]
-                    }
+                match self.p.math(t, span.start + 2) {
+                    Some(m) => vec![Inline::Image { asset: Box::new(AssetRef(display_marker(m))), alt: "\u{0}display".into() }],
+                    None => vec![],
                 }
             }
             Event::Start(Tag::Emphasis) => vec![Inline::Emph(self.inlines(TagEnd::Emphasis))],
@@ -1572,7 +1562,8 @@ impl MdBuilder<'_, '_, '_> {
     }
 }
 
-/// A marker carried through an inline run for display math.
+/// A marker carried through an inline run for display math. Its text has
+/// the author's macros expanded already, so it can be read again without them.
 fn display_marker(m: math::Math) -> Asset {
     Asset { path: m.tex.clone(), format: AssetFormat::Svg, bytes: std::sync::Arc::new(vec![]), width: 0.0, height: 0.0 }
 }
@@ -1689,6 +1680,45 @@ mod tests {
         assert!(!d.blocks.is_empty());
         let (_, diags) = doc("::: note {colour=red}\nx\n:::\n");
         assert!(diags[0].message.contains("not an option"));
+    }
+
+    /// Every place that takes math takes macros, and an error there points at
+    /// the use.
+    #[test]
+    fn macros_work_and_fail_in_every_place() {
+        let head = "---\ntitle: T\nmacros:\n  \\good: \\mathbb{N}\n  \\bad: x + \\nosuch\n---\n\n";
+        for place in [
+            "Inline $@$.\n",
+            "# Heading $@$\n",
+            "$$\n@\n$$\n",
+            "$$ @ $$ {#eq:a}\n",
+            "Text then $$@$$ and more.\n",
+            "- item $@$\n- item $$@$$\n",
+            "> quote $@$\n",
+            "| a | b |\n|---|---|\n| $@$ | 1 |\n",
+            "::: table\n| a |\n|---|\n| 1 |\n\nCaption $@$.\n:::\n",
+            "::: theorem {title=\"On $@$\"}\nx\n:::\n",
+            "::: note {title=\"On $@$\"}\nx\n:::\n",
+            "::: chart {type=line x=a y=b}\n| a | b |\n|---|---|\n| 1 | 2 |\n| 2 | 3 |\n\nCaption $@$.\n:::\n",
+            ":::: animation {caption=\"On $@$\"}\n::: frame\n$@$\n:::\n::: frame\n$$@$$\n:::\n::::\n",
+            "Note.[^a]\n\n[^a]: See $@$.\n",
+            ":::: appendix\n# App $@$\n::::\n",
+        ] {
+            let t = head.to_string() + &place.replace('@', "\\good");
+            let diags = Diags::default();
+            let d = crate::compile(&t, &NoFiles, None, &diags);
+            let diags = diags.take();
+            assert!(diags.is_empty(), "{place}: {diags:?}");
+            let s = format!("{d:?}");
+            assert!(s.contains("ℕ") && !s.contains("Code(\""), "{place}: {s}");
+            let t = head.to_string() + &place.replace('@', "\\bad");
+            let errs = crate::compile_errors(&t);
+            assert!(!errs.is_empty(), "{place}");
+            for e in errs {
+                assert!(e.message.ends_with("from the macro `\\bad`"), "{place}: {e:?}");
+                assert_eq!(&t[e.span.clone().unwrap()], "\\bad", "{place}");
+            }
+        }
     }
 
     #[test]

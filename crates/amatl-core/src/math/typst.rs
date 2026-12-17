@@ -31,12 +31,20 @@ pub fn string(t: &str) -> String {
 /// One symbol, escaped for math mode.
 fn sym(c: char) -> String {
     // Typst pairs these like brackets, so a bare one opens a group that
-    // never closes. Escaped, each is a plain symbol.
-    if c.is_ascii_punctuation() || matches!(c, '⌈' | '⌉' | '⌊' | '⌋' | '⟨' | '⟩' | '⟦' | '⟧' | '‖') {
+    // never closes, and reads a root sign as a root. Escaped, each is a
+    // plain symbol.
+    if c.is_ascii_punctuation() || matches!(c, '‖' | '√' | '∛' | '∜') || paired(c) {
         format!("\\{c}")
     } else {
         c.to_string()
     }
+}
+
+/// Characters that Unicode calls opening or closing in math, besides ASCII.
+fn paired(c: char) -> bool {
+    matches!(c as u32,
+        0x2308..=0x230B | 0x231C..=0x231F | 0x2329..=0x232A | 0x23B0..=0x23B1 | 0x2768..=0x2775 | 0x27C5..=0x27C6
+        | 0x27E6..=0x27EF | 0x2983..=0x2998 | 0x29D8..=0x29DB | 0x29FC..=0x29FD | 0x2E22..=0x2E29 | 0x3008..=0x301B)
 }
 
 fn syms(t: &str) -> String {
@@ -58,6 +66,22 @@ fn delim(t: &str) -> String {
         "#none".into()
     } else {
         string(t)
+    }
+}
+
+/// Signs that Typst spaces by another class than TeX does, so the class has
+/// to be written out. A test in amatl-render compares the two tables.
+pub const RECLASS: &str = "△◊⧫★▿▴▾√⊲⊳⊴⊵◯†‡&▵◂▸϶\\";
+
+fn class_name(c: Class) -> &'static str {
+    match c {
+        Class::Ord => "normal",
+        Class::Op => "large",
+        Class::Bin => "binary",
+        Class::Rel => "relation",
+        Class::Open => "opening",
+        Class::Close => "closing",
+        Class::Punct => "punctuation",
     }
 }
 
@@ -102,8 +126,8 @@ fn node(n: &Node, s: &mut String, top: bool) {
                 let demoted = *class == Class::Ord && SYMBOLS.iter().any(|(_, t, c)| t == text && matches!(c, Class::Rel | Class::Bin));
                 if text == "|" || text == "‖" || ordinary_mark || demoted {
                     s.push_str(&format!(" class(\"normal\", {body}) "));
-                } else if text == ":" && *class == Class::Punct {
-                    s.push_str(&format!(" class(\"punctuation\", {body}) "));
+                } else if text == ":" && *class == Class::Punct || text.chars().all(|c| RECLASS.contains(c)) {
+                    s.push_str(&format!(" class(\"{}\", {body}) ", class_name(*class)));
                 } else {
                     s.push_str(&format!(" {body} "));
                 }
@@ -222,6 +246,48 @@ fn node(n: &Node, s: &mut String, top: bool) {
                 s.push_str(&format!(" mat(delim: {d}{gap}, {}) ", body.join("; ")));
             }
         }
+        Node::Arrow { ch, over, under } => {
+            // Typst stretches the arrow to its labels. The thin spaces keep
+            // the labels off the head and the tail.
+            let pad = |x: &Node| format!("#h(0.5em) {} #h(0.7em)", inner(x));
+            s.push_str(&format!(" attach(limits(stretch({ch}, size: #(100% + 0.4em)))"));
+            if let Some(x) = over {
+                s.push_str(&format!(", t: {}", pad(x)));
+            }
+            if let Some(x) = under {
+                s.push_str(&format!(", b: {}", pad(x)));
+            }
+            s.push_str(") ");
+        }
+        Node::Classed { class, body } => {
+            let b = format!("class(\"{}\", {})", class_name(*class), inner(body));
+            s.push_str(&if *class == Class::Op { format!(" limits({b}) ") } else { format!(" {b} ") });
+        }
+        Node::Rule { premises, conclusion, label, left } => {
+            // Every line of the tree is set at full size. The struts give the
+            // premises one depth, so they all stand on one line whether or
+            // not they carry a rule of their own. Typst trims an inline
+            // formula by part of the line spacing, hence the leading of zero.
+            let strut = "#box(width: 0pt, height: 1.24em, baseline: 0.36em)";
+            // A space beside the strut would show.
+            let line = |x: &Node| format!("inline({}{strut})", inner(x).trim());
+            let cells: Vec<String> =
+                premises.iter().map(|p| format!("${}$", if rule(p) { inner(p) } else { line(p) }.trim())).collect();
+            let over = match cells.len() {
+                0 => format!("inline({strut})"),
+                n => format!(
+                    "#box({{set par(leading: 0pt); grid(columns: {n}, column-gutter: 1.8em, align: center + bottom, {})}})",
+                    cells.join(", ")
+                ),
+            };
+            let f = format!("inline(frac({over}, {}))", line(conclusion));
+            let label = label.as_ref().map(|l| format!("#text(size: 0.8em, ${}$)", inner(l).trim()));
+            match label {
+                Some(l) if *left => s.push_str(&format!(" {l} #h(0.3em) {f} ")),
+                Some(l) => s.push_str(&format!(" {f} #h(0.3em) {l} ")),
+                None => s.push_str(&format!(" {f} ")),
+            }
+        }
         Node::Space(w) => s.push_str(&format!(" #h({w:.4}em) ")),
         Node::Display(d, body) => {
             s.push_str(&format!(" {}({}) ", if *d { "display" } else { "inline" }, inner(body)))
@@ -232,6 +298,10 @@ fn node(n: &Node, s: &mut String, top: bool) {
         )),
         Node::Key { body, .. } => node(body, s, top),
     }
+}
+
+fn rule(n: &Node) -> bool {
+    matches!(n, Node::Rule { .. })
 }
 
 fn inner_blank(n: &Node) -> String {

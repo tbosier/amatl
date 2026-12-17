@@ -33,6 +33,7 @@ bibliography: refs.bib
 | `cover` | `true`, `false` | `true` for reports and books, else `false` |
 | `bibliography` | path to a BibTeX file | none |
 | `citation-style` | `author-date` (the same as `chicago-author-date`), `apa`, `numeric` (the same as `ieee`), `nature`, `mla`, `american-physics-society` | `author-date` |
+| `macros` | your own math commands (see [Your own notation](#your-own-notation)) | none |
 | `language` | a language tag such as `en` or `fr` | `en` |
 | `keywords` | a list, or text separated by commas | none |
 | `aspect` (decks) | `"16:9"` or `"4:3"`, with the quotes | `"16:9"` |
@@ -111,8 +112,96 @@ such as `\Pr` and `\log`, accents, `\left( ... \right)`, `matrix`,
 `pmatrix`, `cases`, `aligned` and `gathered`, `\text{...}`, `\mathbb`,
 `\mathcal` and `\mathrm`. An unknown command is an error that names it.
 
+The symbols are the ones in the standard LaTeX and amssymb tables: order and
+set relations with their negated forms, turnstiles from `\vdash` to
+`\nVDash`, arrows, `\Box` and `\Diamond`, `\ltimes` and `\rtimes`, corners
+such as `\ulcorner`, and so on. `\not` before a relation gives its
+crossed-out form when Unicode has one. `\mathrel{...}` and `\mathbin{...}`
+space a sign of your own as a relation or an operator, and `\mathop{...}`
+sets limits under a word, as in lim.
+
+- Names that differ from another sign only in size or weight, such as
+  `\shortmid` and `\thicksim`, print that other sign.
+- Some amssymb signs have no Unicode character or no glyph in the math font,
+  such as `\nleqslant` and `\varsubsetneq`. Each is an error that says what to
+  write instead.
+
+`\xrightarrow[under]{over}` draws an arrow as long as its labels. So do
+`\xleftarrow`, `\xleftrightarrow`, `\xRightarrow`, `\xLeftarrow`,
+`\xLeftrightarrow`, `\xhookrightarrow`, `\xhookleftarrow` and `\xmapsto`.
+
 `\key{name}{...}` gives part of a formula an identity that animation frames
 share, so the part moves instead of fading (see Animation).
+
+### Inference rules
+
+`\inferrule[label]{premises}{conclusion}` draws a rule, with the command
+name from the mathpartir package. Put `\\` between premises. A premise can be
+another rule, which makes a proof tree:
+
+```markdown
+$$
+\inferrule[\to I]{
+  \inferrule[\land I]{
+    \inferrule[\land E]{p \land q}{q} \\ r
+  }{q \land r}
+}{p \land q \to q \land r}
+$$
+```
+
+The label is optional and goes to the right of the line. A plain word is set
+as text, and a label with a command in it is read as math. For a label on
+the left, write `\inferrule*[left=Cut]{...}{...}`. Leave the premises empty
+for an axiom: `\inferrule[Ax]{ }{A \vdash A}`.
+
+### Your own notation
+
+Define math commands under `macros:` in the front matter, one to a line:
+
+```yaml
+macros:
+  \N: \mathbb{N}
+  \cl: \operatorname{cl}
+  \set: '\{ #1 \}'
+  \pair: '\langle #1, #2 \rangle'
+```
+
+Then `$\cl U \subseteq \set{x \mid x \in \N}$` works wherever math does:
+text, equations, headings, captions, theorem titles and tables.
+
+`#1` to `#9` stand for arguments, and the highest one says how many the
+command takes. Put any definition with an argument in single quotes, because
+YAML reads a space and then `#` as a comment. A definition that starts with
+`{`, `[` or `|` needs them too. Inside single quotes everything is literal,
+except that a quote mark is written twice: `'#1'''` is f prime. Avoid double
+quotes, where `"\theta"` means a tab and then "heta". Amatl reports an error
+when YAML would change a definition.
+
+You can also paste definitions from a LaTeX preamble, after a `|`:
+
+```yaml
+macros: |
+  % notation
+  \newcommand{\N}{\mathbb{N}}
+  \newcommand{\norm}[2][2]{\| #2 \|_{#1}}
+  \DeclareMathOperator{\cl}{cl}
+  \renewcommand{\phi}{\varphi}
+```
+
+This form takes `\newcommand`, `\renewcommand`, `\providecommand`,
+`\DeclareMathOperator`, and `\def` with plain arguments. Anything else there
+is an error.
+
+- Names are letters only, as in TeX, and a space after a command is dropped,
+  so `\cl U` and `x_\N` work.
+- Where TeX wants one symbol, a macro counts as one. If `\kk` is `k+1`, then
+  `2^\kk` raises all of it.
+- Defining a name that Amatl already knows is an error. To replace a command
+  on purpose, use `\renewcommand`.
+- A macro that uses itself is an error. So is a formula that expands past
+  16 KB, or a document whose macros put more than 4 MB through expansion.
+- An error inside a macro points at the place where you used it and names
+  the macro.
 
 ## Citations
 
@@ -148,8 +237,10 @@ Right.
 ::::
 ```
 
-Options go in braces after the name. Values with spaces need quotes. An
-option a block does not take is an error that lists the ones it does.
+Options go in braces after the name. Values with spaces need quotes. Inside
+them write `\"` for a quote mark; other backslashes stay, so
+`title="The set $\N$"` works. An option a block does not take is an error
+that lists the ones it does.
 
 ### Abstract
 

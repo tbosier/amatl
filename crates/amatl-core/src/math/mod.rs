@@ -1,12 +1,14 @@
 //! Math: one syntax tree parsed from a documented LaTeX subset, written out as
 //! Typst math (PDF), MathML (HTML) and OMML (PowerPoint).
 
+pub mod macros;
 pub mod mathml;
 pub mod omml;
 pub mod parse;
 pub mod symbols;
 pub mod typst;
 
+pub use macros::{parse_with, Macros};
 pub use parse::{parse, MathError};
 pub use symbols::Class;
 
@@ -117,6 +119,12 @@ pub enum Node {
     Brace { over: bool, body: Box<Node>, label: Option<Box<Node>> },
     Stack { base: Box<Node>, over: Option<Box<Node>>, under: Option<Box<Node>> },
     Matrix { rows: Vec<Vec<Node>>, open: String, close: String, kind: MatrixKind },
+    /// `\xrightarrow[under]{over}`: an arrow as long as its labels.
+    Arrow { ch: &'static str, over: Option<Box<Node>>, under: Option<Box<Node>> },
+    /// `\mathrel{...}` and its family: the body spaces as this class.
+    Classed { class: Class, body: Box<Node> },
+    /// An inference rule: premises over a line over a conclusion.
+    Rule { premises: Vec<Node>, conclusion: Box<Node>, label: Option<Box<Node>>, left: bool },
     Space(f64),
     Display(bool, Box<Node>),
     Boxed(Box<Node>),
@@ -141,6 +149,7 @@ impl Node {
             | Node::Line { body, .. }
             | Node::Display(_, body)
             | Node::Boxed(body)
+            | Node::Classed { body, .. }
             | Node::Key { body, .. } => vec![body],
             Node::Brace { body, label, .. } => {
                 let mut v = vec![&**body];
@@ -154,7 +163,13 @@ impl Node {
                 v
             }
             Node::Matrix { rows, .. } => rows.iter().flatten().collect(),
-            _ => vec![],
+            Node::Arrow { over, under, .. } => over.iter().chain(under).map(|b| &**b).collect(),
+            Node::Rule { premises, conclusion, label, .. } => {
+                premises.iter().chain([&**conclusion]).chain(label.iter().map(|b| &**b)).collect()
+            }
+            Node::Sym { .. } | Node::Num(_) | Node::Text(_) | Node::Func { .. } | Node::Big { .. } | Node::Space(_) => {
+                vec![]
+            }
         }
     }
 
@@ -164,6 +179,7 @@ impl Node {
             Node::Sym { text, .. } | Node::Num(text) | Node::Text(text) => out.extend(text.chars()),
             Node::Func { name, .. } => out.extend(name.chars()),
             Node::Big { ch, .. } => out.extend(ch.chars()),
+            Node::Arrow { ch, .. } => out.extend(ch.chars()),
             Node::Fence { open, close, .. } => out.extend(open.chars().chain(close.chars())),
             _ => {}
         }
@@ -195,7 +211,20 @@ fn group(n: &Node, s: &mut String) {
 
 fn plain(n: &Node, s: &mut String) {
     match n {
-        Node::Row(v) => v.iter().for_each(|c| plain(c, s)),
+        Node::Row(v) => {
+            for (i, c) in v.iter().enumerate() {
+                let rel = |n: &Node| matches!(n, Node::Sym { class: Class::Rel, .. });
+                // Two relations in a row are one sign, as in `:=`.
+                if i > 0 && rel(c) && rel(&v[i - 1]) {
+                    s.truncate(s.trim_end().len());
+                    let mut t = String::new();
+                    plain(c, &mut t);
+                    *s += t.trim_start();
+                } else {
+                    plain(c, s);
+                }
+            }
+        }
         Node::Sym { text, class, .. } => match class {
             Class::Bin | Class::Rel => *s += &format!(" {text} "),
             Class::Punct => *s += &format!("{text} "),
@@ -268,6 +297,37 @@ fn plain(n: &Node, s: &mut String) {
             for x in [over, under].into_iter().flatten() {
                 *s += " [";
                 plain(x, s);
+                *s += "]";
+            }
+        }
+        Node::Arrow { ch, over, under } => {
+            *s += &format!(" {ch}");
+            for x in [over, under].into_iter().flatten() {
+                *s += "[";
+                plain(x, s);
+                *s += "]";
+            }
+            *s += " ";
+        }
+        Node::Classed { class, body } => {
+            let pad = if matches!(class, Class::Rel | Class::Bin) { " " } else { "" };
+            *s += pad;
+            plain(body, s);
+            *s += pad;
+        }
+        Node::Rule { premises, conclusion, label, .. } => {
+            *s += "(";
+            for (i, p) in premises.iter().enumerate() {
+                if i > 0 {
+                    *s += "; ";
+                }
+                plain(p, s);
+            }
+            *s += ")/";
+            group(conclusion, s);
+            if let Some(l) = label {
+                *s += " [";
+                plain(l, s);
                 *s += "]";
             }
         }
