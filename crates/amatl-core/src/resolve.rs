@@ -184,6 +184,13 @@ fn number(doc: &mut Document, diags: &Diags) {
         walk_mut(&mut doc.blocks, &mut |b| f(b, &mut c, &mut labels));
     }
     doc.labels = labels;
+    let mut unseen = |b: &Block| {
+        if let Some(i) = &b.id {
+            diags.push(Diagnostic::warning("N119", format!("`{i}` cannot be referenced: nothing in a footnote or speaker notes is numbered")).at(b.span.clone()));
+        }
+    };
+    doc.footnotes.values().for_each(|n| walk(&n.body, &mut unseen));
+    doc.slides.iter().for_each(|s| walk(&s.notes, &mut unseen));
 }
 
 /// Visit every inline run in the document, in reading order.
@@ -324,14 +331,6 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     let mut bad_cite = false;
     each_run(doc, &mut |run| {
         walk_inlines_mut(run, &mut |i| {
-            if let Inline::Image { asset, alt } = i {
-                if alt == "\u{0}display" {
-                    if let Ok(m) = crate::math::parse(&asset.0.path) {
-                        *i = Inline::Math(m);
-                    }
-                }
-                return;
-            }
             let Inline::Pending { raw, span } = i else { return };
             let pieces = parse_pending(raw);
             if pieces.is_empty() {

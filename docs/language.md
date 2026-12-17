@@ -106,6 +106,17 @@ $$
 $$ {#eq:posterior}
 ```
 
+Display math can sit inside a list item. Indent it like the rest of the
+item's text. It stays in the item, and it can have a label:
+
+```markdown
+1. The weights sum to one:
+   $$
+   \sum_i w_i = 1
+   $$ {#eq:weights}
+2. By [@eq:weights], the mean is defined.
+```
+
 The math language is the LaTeX subset that people use in papers: scripts,
 `\frac`, `\sqrt`, Greek letters, `\sum` and `\int` with limits, operators
 such as `\Pr` and `\log`, accents, `\left( ... \right)`, `matrix`,
@@ -151,6 +162,16 @@ Right.
 
 Options go in braces after the name. Values with spaces need quotes. An
 option a block does not take is an error that lists the ones it does.
+
+Inside quotes, write `\"` for a quote and `\\` for a backslash. Any other
+backslash is an ordinary character, so TeX needs no extra ones:
+`title="On $\alpha$"`.
+
+The `title` of a theorem or a callout and every `caption` may hold math and
+emphasis, and `\\` inside math there is the TeX row break. Other text
+options, such as a chart's `title` and `y-label`, are plain text, and so
+are diagram labels and the `title` in the front matter. Math in one of
+those prints as typed, with a warning.
 
 ### Abstract
 

@@ -206,6 +206,15 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
                 }
             };
         }
+        // Read from the source: in double quotes, YAML itself takes the
+        // backslash of `\alpha` for an escape.
+        if matches!(key, "title" | "subtitle") && crate::parse::has_math(&text[span.clone()]) {
+            diags.push(
+                Diagnostic::warning("N125", format!("math in `{key}` prints as typed"))
+                    .at(span.clone())
+                    .help("this is plain text; write \u{3b1} for $\\alpha$"),
+            );
+        }
         match key {
             "title" => m.title = text!(),
             "subtitle" => m.subtitle = text!(),

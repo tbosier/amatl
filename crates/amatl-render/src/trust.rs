@@ -96,3 +96,140 @@ fn notes_travel_in_the_files_unless_turned_off() {
         assert!(crate::html::render(&on).contains(part), "{part}");
     }
 }
+
+/// Text of the main part of the page, without tags. Formulas keep the TeX
+/// that travels with them.
+fn page_text(doc: &Document) -> String {
+    let h = crate::html::render(doc);
+    let main = &h[h.find("<main").unwrap()..h.find("</main>").unwrap()];
+    let mut out = String::new();
+    let mut tag = false;
+    for c in main.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => tag = false,
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The slice of source each diagnostic points at.
+fn pointed<'a>(t: &'a str, diags: &[Diagnostic]) -> Vec<(&'static str, &'a str)> {
+    diags.iter().map(|d| (d.code, d.span.clone().map_or("", |s| &t[s]))).collect()
+}
+
+#[test]
+fn quoted_options_keep_their_backslashes() {
+    let t = "::: theorem {title=\"é \\\"On\\\" $\\alpha$ and $\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}$\"}\nT\n:::\n\n::: note {title=\"1. C:\\dir, 50\\% and \\\\\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"At $\\beta$\" alt=\"a\\b \\\\ \\\"c\\\"\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n";
+    let doc = clean(t, &[]);
+    let p = page_text(&doc);
+    for want in ["é “On” ", "α", "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}", "1. C:\\dir, 50% and \\", "β", "a\\b \\ \"c\""] {
+        assert!(p.contains(want), "{want}: {p}");
+    }
+    assert!(!p.contains("alpha$") && !p.contains(" alpha"), "{p}");
+    let (pdf, _, _) = crate::pdf::source(&doc);
+    assert!(pdf.contains("alpha") || pdf.contains('α') || pdf.contains('𝛼'), "{pdf}");
+}
+
+#[test]
+fn bad_math_in_a_title_is_an_error_at_its_place() {
+    let t = "::: theorem {title=\"é \\\"q\\\" $x + \\nope$\"}\nT\n:::\n\n::: chart {x=k y=v caption=\"a \\\"b\\\" $\\nope$\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n\nA.[^n]\n\n[^n]: One\n    two $\\nope$\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags), vec![("N302", "\\nope"); 3]);
+}
+
+#[test]
+fn math_in_plain_text_is_called_out() {
+    let t = "---\ntitle: \"On $\\alpha$\"\n---\n\n::: chart {x=k y=v title=\"Cost ($) and price ($)\" y-label=\"$\\alpha$\"}\n| k | v |\n|---|---|\n| 1 | 2 |\n:::\n\n::: diagram\n\"A \\alpha\" -> \"B \\\"b\\\" $x^2$\"\n:::\n";
+    let (doc, diags) = compile(t, &[]);
+    let codes: Vec<_> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(codes, vec!["N125"; 3], "{diags:?}");
+    assert!(page_text(&doc).contains("A \\alpha leads to B \"b\" $x^2$"));
+}
+
+const ITEMS: &str = "1. First, $a$.\n2. Second:\n   $$\n   x\n\n   + y\n   - z\n   $$ {#eq:two}\n   and on.\n3. $$ c = d $$ {#eq:three}\n\n   - nested\n\n     $$ e = f $$ {#eq:nested}\n4. Last, by [@eq:two], [@eq:three] and [@eq:nested].\n";
+
+#[test]
+fn display_math_stays_in_its_list_item() {
+    for head in ["", "---\nkind: deck\n---\n\n# S\n\n"] {
+        for (open, close) in [("", ""), ("::: theorem\n", ":::\n")] {
+            let doc = clean(&format!("{head}{open}{ITEMS}{close}"), &[]);
+            let h = crate::html::render(&doc);
+            assert_eq!(h.matches("<ol>").count(), 1, "one list");
+            assert!(!h.contains("<ol start"), "the list must not restart");
+            let list = &h[h.find("<ol>").unwrap()..h.find("</ol>").unwrap()];
+            for id in ["eq:two", "eq:three", "eq:nested"] {
+                assert!(list.contains(&format!("<div class=\"eq\" id=\"{id}\">")), "{id}");
+            }
+            assert!(page_text(&doc).contains("by Equation (1), Equation (2) and Equation (3)."));
+            let (pdf, _, _) = crate::pdf::source(&doc);
+            assert_eq!(pdf.matches("#enum(").count(), 1, "{pdf}");
+            let list = &pdf[pdf.find("#enum(").unwrap()..];
+            assert!(list.contains("[\\(1\\)]") && list.contains("[\\(3\\)]"), "{pdf}");
+            crate::pdf::pdf(&doc).unwrap();
+            if !head.is_empty() {
+                let (bytes, w) = crate::pptx::pptx(&doc).unwrap();
+                assert!(w.iter().all(|d| d.code == "N402"), "{w:?}");
+                let s = &unzip(&bytes)["ppt/slides/slide1.xml"];
+                for n in 1..=4 {
+                    assert!(s.contains(&format!("type=\"arabicPeriod\" startAt=\"{n}\"")), "item {n}");
+                }
+                assert!(!s.contains('\u{e000}') && s.contains("<m:oMathPara"));
+                assert!(s.split("<a:p>").all(|p| !(p.contains("algn=\"ctr\"") && p.contains("buAutoNum"))), "a number moved to the middle");
+                // The theorem's name stands before the list, not in item 1.
+                if !open.is_empty() {
+                    let p = s.split("<a:p>").find(|p| p.contains("Theorem 1")).unwrap();
+                    assert!(p.contains("<a:buNone/>"), "{p}");
+                }
+            }
+        }
+    }
+}
+
+/// Dollars that are code, a sentence, or outside the list are left alone.
+#[test]
+fn only_real_list_math_is_held() {
+    let t = "1. Code\n\n   ```\n   $$ a $$\n   ```\n2. - ```\n     $$ b $$\n     ```\n3. With $$ c = d $$ in a sentence.\n\nAfter.\n\n  $$ e = f $$\n\n> 1. Quoted\n>    $$ g = h $$ {#eq:q}\n\n[@eq:q]\n";
+    let doc = clean(t, &[]);
+    let h = crate::html::render(&doc);
+    assert!(h.contains("<code>$$ a $$</code>") && h.contains("<code>$$ b $$</code>"));
+    assert!(h.contains("</ol>\n<p>After.</p>\n<div class=\"eq\">"));
+    let quote = &h[h.find("<blockquote>").unwrap()..h.find("</blockquote>").unwrap()];
+    assert!(quote.contains("<ol><li><p>Quoted</p>\n<div class=\"eq\" id=\"eq:q\">"), "{quote}");
+    assert!(page_text(&doc).contains("Equation (1)"));
+    // A formula that never closes is never printed without a word.
+    let (_, diags) = compile("1. a $$ b\n   + c\n", &[]);
+    assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["N301"]);
+    // Nor is bad TeX in an item, and the error points into it.
+    let t = "1. a\n   $$\n   x + \\nope\n   $$\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags), [("N302", "\\nope")]);
+}
+
+#[test]
+fn list_math_survives_hostile_input() {
+    let many = "- a\n\nb\n\n".to_string() + &"        $$ x $$\n\n".repeat(2000);
+    let deep = (0..200).map(|k| format!("{}- a\n", " ".repeat(2 * k))).collect::<String>() + &" ".repeat(400) + "$$ x $$\n";
+    for t in [
+        "1. $$".to_string(),
+        "1. $$\n2. $$\n3. $$ x".into(),
+        "- $$ x $$ {#".into(),
+        "- $$ x $$ {#eq:a} {#eq:b}\n".into(),
+        "- a\n\t$$ \u{e000} $$\n\u{e000}\n".into(),
+        "- | a |\n  |---|\n  $$ x $$\n".into(),
+        "- *a\n  $$ x $$\n  b*\n".into(),
+        "- a\n  $$ x $$\n  ---\n".into(),
+        "- <div>\n  $$ x $$\n".into(),
+        "- a\n  $$\n  ::: note\n  $$\n".into(),
+        "- ```\n  $$\n".into(),
+        many.clone(),
+        deep,
+    ] {
+        let (doc, _) = compile(&t, &[]);
+// The stand-in character never shows unless the author typed it.
+        assert!(t.contains('\u{e000}') || !crate::html::render(&doc).contains('\u{e000}'), "{t:?}");
+    }
+    assert_eq!(crate::html::render(&compile(&many, &[]).0).matches("class=\"eq\"").count(), 2000);
+}

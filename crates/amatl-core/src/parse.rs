@@ -16,14 +16,47 @@ use pulldown_cmark::{self as md, Event, Options, Tag, TagEnd};
 use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 24;
+/// Stands in for a piece of source while Markdown is read around it. It is
+/// only ever recognized by where it was put, so a document may contain it.
+const MARK: char = '\u{e000}';
 pub const MAX_SOURCE: usize = 8 * 1024 * 1024;
+
+/// Where the bytes of a string came from in the file. A string made from
+/// several pieces of source (an attribute with an escape, a footnote without
+/// its indent) keeps one entry per piece: its offset there and in the file.
+#[derive(Debug, Clone, Default)]
+pub struct Origin(Vec<(usize, usize)>);
+
+impl Origin {
+    fn from(base: usize) -> Origin {
+        Origin(vec![(0, base)])
+    }
+    /// The bytes from `out` on were copied from `src` on.
+    fn piece(&mut self, out: usize, src: usize) {
+        self.0.push((out, src));
+    }
+    fn at(&self, i: usize) -> usize {
+        let k = self.0.partition_point(|p| p.0 <= i).saturating_sub(1);
+        self.0.get(k).map_or(i, |(out, src)| src + (i - out))
+    }
+    fn span(&self, r: &Span) -> Span {
+        self.at(r.start)..self.at(r.end)
+    }
+}
 
 /// One `key=value` attribute with where it was written.
 #[derive(Debug, Clone)]
 pub struct Attr {
     pub key: String,
+    /// The value as plain text: `\"` is a quote, `\\` a backslash, and any
+    /// other backslash is itself.
     pub value: String,
     pub span: Span,
+    /// The value as Markdown source, for titles and captions. Only `\"` is
+    /// undone here: Markdown reads the other backslashes, and TeX needs both
+    /// of the ones in `\\`.
+    md: String,
+    origin: Origin,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -83,26 +116,38 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
             return Err((format!("unexpected `{c}` in attributes"), at(i)..at(i + c.len_utf8())));
         }
         let mut value = String::from("true");
+        let (mut md, mut origin) = (value.clone(), Origin::from(at(start)));
         if i < b.len() && b[i] == b'=' {
             i += 1;
             if i < b.len() && b[i] == b'"' {
                 i += 1;
                 let mut v = String::new();
                 let mut closed = false;
+                md.clear();
+                origin = Origin::from(at(i));
                 while i < b.len() {
                     let c = inner[i..].chars().next().unwrap();
                     i += c.len_utf8();
-                    match c {
-                        '\\' if i < b.len() => {
-                            let n = inner[i..].chars().next().unwrap();
-                            v.push(n);
-                            i += n.len_utf8();
+                    match (c, b.get(i)) {
+                        ('\\', Some(b'"')) => {
+                            origin.piece(md.len(), at(i));
+                            v.push('"');
+                            md.push('"');
+                            i += 1;
                         }
-                        '"' => {
+                        ('\\', Some(b'\\')) => {
+                            v.push('\\');
+                            md.push_str("\\\\");
+                            i += 1;
+                        }
+                        ('"', _) => {
                             closed = true;
                             break;
                         }
-                        c => v.push(c),
+                        _ => {
+                            v.push(c);
+                            md.push(c);
+                        }
                     }
                 }
                 if !closed {
@@ -121,12 +166,14 @@ pub fn parse_attrs(s: &str, base: usize) -> Result<Attrs, (String, Span)> {
                 if value.contains('"') {
                     return Err(("quote the whole value: key=\"a value\"".into(), at(start)..at(i)));
                 }
+                md = value.clone();
+                origin = Origin::from(at(vs));
             }
         }
         if a.list.iter().any(|x| x.key == key) {
             return Err((format!("`{key}` is given twice"), at(start)..at(i)));
         }
-        a.list.push(Attr { key: key.to_string(), value, span: at(start)..at(i) });
+        a.list.push(Attr { key: key.to_string(), value, span: at(start)..at(i), md, origin });
     }
     Ok(a)
 }
@@ -139,6 +186,19 @@ enum Raw {
     Break(Span),
 }
 
+/// Display math written inside a list item. Markdown has to see the item in
+/// one piece, so the equation stays in the text as one character and is put
+/// back once the list has been read.
+#[derive(Debug, Clone)]
+struct Held {
+    /// From the opening `$$` to the end of the closing line.
+    span: Span,
+    tex: Span,
+    attrs: Option<Attrs>,
+    /// It starts on the line of the item's own marker, as in `1. $$ x $$`.
+    marked: bool,
+}
+
 pub struct Parser<'a> {
     pub text: &'a str,
     pub diags: &'a Diags,
@@ -149,6 +209,8 @@ pub struct Parser<'a> {
     deck: bool,
     asset_bytes: usize,
     bare_at: Vec<(String, Span)>,
+    /// In the order they stand in the file.
+    held: Vec<Held>,
 }
 
 /// Parse a whole document.
@@ -180,7 +242,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             (m, 0)
         }
     };
-    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![] };
+    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![], held: vec![] };
     let raws = p.scan(body_at, text.len(), 0);
     let mut doc = Document {
         meta: p.meta.clone(),
@@ -222,6 +284,34 @@ fn fence_len(line: &str) -> Option<usize> {
     (n >= 3).then_some(n)
 }
 
+/// Where the text of a list item starts on its first line, past the marker
+/// (or markers, as in `- 1. text`). None when the line starts no item.
+fn item_text(line: &str) -> Option<usize> {
+    let b = line.as_bytes();
+    let blank = |i: usize| b.get(i).is_some_and(|c| *c == b' ' || *c == b'\t');
+    let mut at = None;
+    let mut i = 0;
+    loop {
+        while blank(i) {
+            i += 1;
+        }
+        if at.is_some() {
+            at = Some(i);
+        }
+        let digits = b[i..].iter().take(9).take_while(|c| c.is_ascii_digit()).count();
+        let end = match b.get(i + digits) {
+            Some(b'-' | b'+' | b'*') if digits == 0 => i + 1,
+            Some(b'.' | b')') if digits > 0 => i + digits + 1,
+            _ => return at,
+        };
+        if !blank(end) {
+            return at;
+        }
+        at = Some(end);
+        i = end;
+    }
+}
+
 fn code_fence(line: &str) -> Option<(char, usize)> {
     let t = line.trim_start();
     if line.len() - t.len() > 3 {
@@ -249,6 +339,11 @@ impl<'a> Parser<'a> {
         let mut md_start = from;
         let mut prev_blank = true;
         let mut code: Option<(char, usize)> = None;
+        // Where the text of the last list began, if one began since md_start,
+        // and a code block inside it that is indented too far to be one
+        // outside a list.
+        let mut list: Option<usize> = None;
+        let mut list_code: Option<(char, usize)> = None;
         let flush = |out: &mut Vec<Raw>, a: usize, b: usize| {
             if text[a..b].trim().is_empty() {
                 return;
@@ -269,11 +364,45 @@ impl<'a> Parser<'a> {
                 prev_blank = false;
                 continue;
             }
+            let lead = line.len() - line.trim_start().len();
+            if let Some((c, n)) = list_code {
+                // A line at the margin ends the item and the code in it.
+                if lead > 0 || trimmed.is_empty() {
+                    if code_fence(trimmed).is_some_and(|(c2, n2)| c2 == c && n2 >= n && trimmed.trim_start_matches(c).is_empty()) {
+                        list_code = None;
+                    }
+                    prev_blank = trimmed.is_empty();
+                    pos = end;
+                    continue;
+                }
+                list_code = None;
+            }
             if let Some(cf) = code_fence(line) {
                 code = Some(cf);
                 pos = end;
                 prev_blank = false;
                 continue;
+            }
+            let item = item_text(line);
+            if item.is_some() {
+                list = Some(pos);
+            }
+            let in_list = list.is_some_and(|l| l >= md_start);
+            let text_at = item.unwrap_or(lead);
+            if in_list && text_at > 0 {
+                if let Some(cf) = code_fence(line[text_at..].trim_end()).filter(|(c, n)| *c == '~' || !line[text_at + n..].contains('`')) {
+                    list_code = Some(cf);
+                    pos = end;
+                    prev_blank = false;
+                    continue;
+                }
+                if line[text_at..].starts_with("$$") {
+                    if let Some(next) = self.hold_math(pos + text_at, to, item.is_some()) {
+                        pos = next;
+                        prev_blank = false;
+                        continue;
+                    }
+                }
             }
             // Footnote definitions are lifted out wherever they sit.
             if depth == 0 && line.starts_with("[^") {
@@ -282,6 +411,7 @@ impl<'a> Parser<'a> {
                     if !label.is_empty() && !label.contains(char::is_whitespace) {
                         flush(&mut out, md_start, pos);
                         let mut body = String::from(&line[close + 2..]);
+                        let mut origin = Origin::from(pos + close + 2);
                         let def_at = pos;
                         let mut e = end;
                         while e < to {
@@ -290,22 +420,20 @@ impl<'a> Parser<'a> {
                             let next_is_indented = l.starts_with("    ") || l.starts_with('\t');
                             let blank_then_indented = l.trim().is_empty() && text[ne..to].starts_with("    ");
                             if next_is_indented || blank_then_indented {
-                                body += l.strip_prefix("    ").or(l.strip_prefix('\t')).unwrap_or(l);
+                                let l = l.strip_prefix("    ").or(l.strip_prefix('\t')).unwrap_or(l);
+                                origin.piece(body.len(), ne - l.len());
+                                body += l;
                                 e = ne;
                             } else {
                                 break;
                             }
                         }
-                        let raws = {
-                            // Parse the definition body as its own small document.
-                            let span = def_at..e;
-                            (body, span)
-                        };
-                        let blocks = self.md_string(&raws.0, raws.1.start);
+                        // Parse the definition body as its own small document.
+                        let blocks = self.md_mapped(&body, &origin);
                         if self.footnotes.contains_key(&label) {
                             self.err("N105", format!("footnote `{label}` is defined twice"), def_at..def_at + close + 2);
                         }
-                        self.footnotes.insert(label, Footnote { body: blocks, span: raws.1, number: 0 });
+                        self.footnotes.insert(label, Footnote { body: blocks, span: def_at..e, number: 0 });
                         pos = e;
                         md_start = e;
                         prev_blank = true;
@@ -454,6 +582,30 @@ impl<'a> Parser<'a> {
         out
     }
 
+    /// Display math that opens at `open`, inside a list. Returns where to go
+    /// on reading, or None to treat the line like any other.
+    fn hold_math(&mut self, open: usize, to: usize, marked: bool) -> Option<usize> {
+        let text = self.text;
+        let close = open + 2 + text[open + 2..to].find("$$")?;
+        let end = text[close..to].find('\n').map_or(to, |i| close + i);
+        let line = text[close + 2..end].trim_end();
+        let rest = line.trim_start();
+        // With words after it, the equation is part of a sentence, which
+        // Markdown can read by itself.
+        if !rest.is_empty() && !rest.starts_with('{') {
+            return marked.then_some((end + 1).min(to));
+        }
+        // It must close before a block line, and one that opens on a marker's
+        // line must close before the next item.
+        let stray = |l: &str| fence_len(l).is_some() || marked && !l.starts_with([' ', '\t']) && item_text(l).is_some();
+        if text[open..close].lines().skip(1).any(stray) {
+            return None;
+        }
+        let attrs = self.attrs_after(rest, close + 2 + line.len() - rest.len());
+        self.held.push(Held { span: open..close + 2 + line.len(), tex: open + 2..close, attrs, marked });
+        Some((end + 1).min(to))
+    }
+
     fn attrs_after(&self, rest: &str, at: usize) -> Option<Attrs> {
         if rest.is_empty() {
             return None;
@@ -477,8 +629,10 @@ impl<'a> Parser<'a> {
         for r in raws {
             match r {
                 Raw::Md(span) => {
-                    let s = self.text[span.clone()].to_string();
-                    out.extend(self.md_string(&s, span.start));
+                    let a = self.held.partition_point(|h| h.span.start < span.start);
+                    let b = self.held.partition_point(|h| h.span.start < span.end);
+                    let held = self.held[a..b].to_vec();
+                    self.prose(span.clone(), held, true, &mut out);
                 }
                 Raw::Math { tex, attrs, span } => {
                     if let Some(b) = self.display_math(tex.clone(), attrs.as_ref(), span.clone()) {
@@ -506,8 +660,69 @@ impl<'a> Parser<'a> {
         out
     }
 
+    /// Markdown text with the equations held out of it. One that turns out
+    /// not to sit in a list item (in a code block, say) is taken out and the
+    /// text around it read again, which happens at most twice.
+    fn prose(&mut self, span: Span, mut held: Vec<Held>, again: bool, out: &mut Vec<Block>) {
+        let text = self.text;
+        if held.is_empty() {
+            out.extend(self.md_string(&text[span.clone()], span.start));
+            return;
+        }
+        let mut s = String::new();
+        let mut origin = Origin::default();
+        let mut marks = vec![];
+        let mut at = span.start;
+        for h in &held {
+            origin.piece(s.len(), at);
+            s += &text[at..h.span.start];
+            origin.piece(s.len(), h.span.start);
+            marks.push(s.len());
+            s.push(MARK);
+            at = h.span.end;
+        }
+        origin.piece(s.len(), at);
+        s += &text[at..span.end];
+        let events = md_events(&s);
+        let found = placed(&events, &marks);
+        if found.iter().all(|f| *f) {
+            let held: Vec<(usize, Held)> = marks.into_iter().zip(held).collect();
+            out.extend(MdBuilder { p: self, src: &s, origin: &origin, held: &held, events: &events, i: 0 }.blocks(None));
+            return;
+        }
+        // One on a marker's line goes back to being text. Any other becomes a
+        // block of its own.
+        let mut k = 0;
+        held.retain(|h| {
+            k += 1;
+            found[k - 1] || !h.marked
+        });
+        let (mut from, mut near) = (span.start, vec![]);
+        let mut seen = found.iter().zip(&marks).filter(|(f, _)| **f).map(|(_, m)| origin.at(*m)).peekable();
+        for h in held {
+            while seen.peek().is_some_and(|p| *p < h.span.start) {
+                seen.next();
+            }
+            if again && seen.peek() == Some(&h.span.start) {
+                near.push(h);
+            } else if h.marked {
+                continue;
+            } else {
+                self.prose(from..h.span.start, std::mem::take(&mut near), false, out);
+                from = h.span.end;
+                out.extend(self.display_math(h.tex, h.attrs.as_ref(), h.span));
+            }
+        }
+        self.prose(from..span.end, near, false, out);
+    }
+
     fn display_math(&mut self, tex: Span, attrs: Option<&Attrs>, span: Span) -> Option<Block> {
-        let src = &self.text[tex.clone()];
+        let text = self.text;
+        self.equation(&text[tex.clone()], &|i| tex.start + i, attrs, span)
+    }
+
+    /// Display math as a block. `at` finds a byte of `src` in the file.
+    fn equation(&mut self, src: &str, at: &dyn Fn(usize) -> usize, attrs: Option<&Attrs>, span: Span) -> Option<Block> {
         let id = attrs.and_then(|a| a.id.as_ref().map(|i| i.0.clone()));
         if let Some(a) = attrs {
             for x in &a.list {
@@ -522,7 +737,7 @@ impl<'a> Parser<'a> {
         match math::parse(src) {
             Ok(m) => Some(Block { span, id, kind: BlockKind::Math { math: m, number: None } }),
             Err(e) => {
-                let mut d = Diagnostic::error("N302", e.message).at(tex.start + e.span.start..tex.start + e.span.end);
+                let mut d = Diagnostic::error("N302", e.message).at(at(e.span.start)..at(e.span.end));
                 if let Some(h) = e.help {
                     d = d.help(h);
                 }
@@ -534,22 +749,12 @@ impl<'a> Parser<'a> {
 
     /// Markdown text (and anything inside it) to blocks.
     pub fn md_string(&mut self, s: &str, base: usize) -> Vec<Block> {
-        let mut opts = Options::empty();
-        opts.insert(Options::ENABLE_TABLES);
-        opts.insert(Options::ENABLE_STRIKETHROUGH);
-        opts.insert(Options::ENABLE_SMART_PUNCTUATION);
-        opts.insert(Options::ENABLE_MATH);
-        opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
-        let mut cb = |l: md::BrokenLink| -> Option<(md::CowStr, md::CowStr)> {
-            let r = l.reference.to_string();
-            let t = r.trim();
-            (t.starts_with('@') || t.starts_with('-') && t[1..].trim_start().starts_with('@') || t.starts_with('^'))
-                .then(|| (md::CowStr::from(format!("amatl-ref:{t}")), md::CowStr::from("")))
-        };
-        let events: Vec<(Event, std::ops::Range<usize>)> =
-            md::Parser::new_with_broken_link_callback(s, opts, Some(&mut cb)).into_offset_iter().collect();
-        let mut b = MdBuilder { p: self, src: s, base, events: &events, i: 0 };
-        b.blocks(None)
+        self.md_mapped(s, &Origin::from(base))
+    }
+
+    fn md_mapped(&mut self, s: &str, origin: &Origin) -> Vec<Block> {
+        let events = md_events(s);
+        MdBuilder { p: self, src: s, origin, held: &[], events: &events, i: 0 }.blocks(None)
     }
 
     fn fence(&mut self, r: &Raw, depth: usize) -> Option<Block> {
@@ -583,9 +788,15 @@ impl<'a> Parser<'a> {
                 self.diags.push(d);
             }
         }
+        // These values are drawn or read out as plain text.
+        if matches!(name.as_str(), "chart" | "diagram" | "animation" | "figure") {
+            for a in attrs.list.iter().filter(|a| matches!(a.key.as_str(), "title" | "x-label" | "y-label" | "unit" | "hline" | "vline" | "alt")) {
+                self.plain_only(&a.key, &a.value, a.span.clone());
+            }
+        }
         let title_inl = |p: &mut Self| -> Vec<Inline> {
             match attrs.attr("title") {
-                Some(t) => p.inline_string(&t.value, t.span.start),
+                Some(t) => p.inline_attr(t),
                 None => vec![],
             }
         };
@@ -688,12 +899,43 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn inline_string(&mut self, s: &str, base: usize) -> Vec<Inline> {
-        let blocks = self.md_string(s, base);
-        match blocks.into_iter().next() {
-            Some(Block { kind: BlockKind::Para(v), .. }) => v,
-            _ => vec![Inline::Text(s.to_string())],
+    /// Say so when text that prints as typed holds math.
+    fn plain_only(&self, what: &str, text: &str, span: Span) {
+        if has_math(text) {
+            self.diags.push(
+                Diagnostic::warning("N125", format!("math in `{what}` prints as typed"))
+                    .at(span)
+                    .help("this is plain text; write \u{3b1} for $\\alpha$, or put the formula in the caption"),
+            );
         }
+    }
+
+    /// A title or caption written as an attribute: one run of Markdown text.
+    fn inline_attr(&mut self, a: &Attr) -> Vec<Inline> {
+        // The character in front keeps "1. The first case" a line of text
+        // instead of a list. It is taken off again below.
+        let s = format!("{MARK} {}", a.md);
+        let lead = s.len() - a.md.len();
+        let mut origin = Origin::from(a.origin.at(0));
+        origin.0.extend(a.origin.0.iter().map(|(out, src)| (out + lead, *src)));
+        let mut v: Vec<Inline> = vec![];
+        for b in self.md_mapped(&s, &origin) {
+            if !v.is_empty() {
+                v.push(Inline::Text(" ".into()));
+            }
+            match b.kind {
+                BlockKind::Para(p) => v.extend(p),
+                BlockKind::Math { math, .. } => v.push(Inline::Math(math)),
+                _ => {}
+            }
+        }
+        if let Some(Inline::Text(t)) = v.first_mut() {
+            *t = t.trim_start_matches(MARK).trim_start().to_string();
+            if t.is_empty() {
+                v.remove(0);
+            }
+        }
+        v
     }
 
     /// Split body blocks into (visual blocks, caption inlines).
@@ -740,7 +982,7 @@ impl<'a> Parser<'a> {
         let blocks = self.blocks(body, depth + 1);
         let (visual, mut caption) = self.caption_of(blocks);
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_attr(c);
         }
         let alt = attrs.get("alt").unwrap_or("").to_string();
         if let Some(src) = attrs.attr("src") {
@@ -867,7 +1109,7 @@ impl<'a> Parser<'a> {
         }
         let (_, mut caption) = self.caption_of(rest);
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_attr(c);
         }
         let grid = match (attrs.attr("data"), tables.len()) {
             (Some(d), 0) => {
@@ -995,8 +1237,15 @@ impl<'a> Parser<'a> {
                         self.err("N151", format!("highlight=\"{h}\" matches no box"), attrs.span.clone());
                     }
                 }
+                let mut at = inner.start;
+                for l in body.split_inclusive('\n') {
+                    if !l.trim_start().starts_with(['%', '/']) {
+                        self.plain_only("a diagram label", l, at..at + l.trim_end().len());
+                    }
+                    at += l.len();
+                }
                 let caption = match attrs.attr("caption") {
-                    Some(c) => self.inline_string(&c.value, c.span.start),
+                    Some(c) => self.inline_attr(c),
                     None => vec![],
                 };
                 let uid = self.next_uid();
@@ -1021,6 +1270,8 @@ impl<'a> Parser<'a> {
                     for a in &fa.list {
                         if a.key != "title" {
                             self.err("N116", format!("`{}` is not an option of `frame`", a.key), a.span.clone());
+                        } else {
+                            self.plain_only("title", &a.value, a.span.clone());
                         }
                     }
                     let blocks = self.blocks(fb, depth + 1);
@@ -1039,7 +1290,7 @@ impl<'a> Parser<'a> {
             caption.extend(cap);
         }
         if let Some(c) = attrs.attr("caption") {
-            caption = self.inline_string(&c.value, c.span.start);
+            caption = self.inline_attr(c);
         }
         if frames.len() < 2 {
             self.err("N153", "an animation needs at least two ::: frame blocks", name_span);
@@ -1215,18 +1466,127 @@ fn raw_span(r: &Raw) -> Span {
     }
 }
 
+type Events<'e> = Vec<(Event<'e>, std::ops::Range<usize>)>;
+
+fn md_events(s: &str) -> Events<'_> {
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_SMART_PUNCTUATION);
+    opts.insert(Options::ENABLE_MATH);
+    opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
+    let mut cb = |l: md::BrokenLink| -> Option<(md::CowStr, md::CowStr)> {
+        let r = l.reference.to_string();
+        let t = r.trim();
+        (t.starts_with('@') || t.starts_with('-') && t[1..].trim_start().starts_with('@') || t.starts_with('^'))
+            .then(|| (md::CowStr::from(format!("amatl-ref:{t}")), md::CowStr::from("")))
+    };
+    md::Parser::new_with_broken_link_callback(s, opts, Some(&mut cb)).into_offset_iter().collect()
+}
+
+/// True when `$...$` in plain text was surely meant as a formula, and not as
+/// two amounts of money.
+pub(crate) fn has_math(s: &str) -> bool {
+    s.contains('$')
+        && md_events(s).iter().any(|(e, _)| match e {
+            Event::InlineMath(t) | Event::DisplayMath(t) => t.contains(['\\', '^', '_', '=']) || t.chars().count() == 1,
+            _ => false,
+        })
+}
+
+/// Which marks Markdown read as text of their own in a paragraph or a list
+/// item, the places where display math can stand.
+fn placed(events: &Events, marks: &[usize]) -> Vec<bool> {
+    let mut found = vec![false; marks.len()];
+    let mut open: Vec<bool> = vec![];
+    for (e, r) in events {
+        match e {
+            Event::Start(t) => open.push(matches!(t, Tag::Paragraph | Tag::Item)),
+            Event::End(_) => {
+                open.pop();
+            }
+            Event::Text(_) if r.len() == MARK.len_utf8() && open.last() == Some(&true) => {
+                if let Ok(k) = marks.binary_search(&r.start) {
+                    found[k] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Walks pulldown-cmark events into blocks.
 struct MdBuilder<'p, 'a, 'e> {
     p: &'p mut Parser<'a>,
     src: &'e str,
-    base: usize,
+    origin: &'e Origin,
+    /// Equations held out of `src`, by where their mark stands in it.
+    held: &'e [(usize, Held)],
     events: &'e [(Event<'e>, std::ops::Range<usize>)],
     i: usize,
 }
 
-impl MdBuilder<'_, '_, '_> {
+impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
     fn span(&self, r: &std::ops::Range<usize>) -> Span {
-        self.base + r.start..self.base + r.end
+        self.origin.span(r)
+    }
+
+    /// The same source with a cursor on other events.
+    fn sub<'s>(&'s mut self, events: &'s [(Event<'s>, std::ops::Range<usize>)], i: usize) -> MdBuilder<'s, 'a, 's> {
+        MdBuilder { p: self.p, src: self.src, origin: self.origin, held: self.held, events, i }
+    }
+
+    /// Display math at the cursor, if that is what is there. A label may
+    /// follow it on its line. `Some(None)` is math that could not be read.
+    fn display(&mut self) -> Option<Option<Block>> {
+        let (ev, range) = &self.events[self.i];
+        if let Event::Text(_) = ev {
+            let k = self.held.binary_search_by_key(&range.start, |h| h.0).ok()?;
+            let h = &self.held[k].1;
+            self.i += 1;
+            return Some(self.p.display_math(h.tex.clone(), h.attrs.as_ref(), h.span.clone()));
+        }
+        let Event::DisplayMath(t) = ev else { return None };
+        self.i += 1;
+        let mut end = range.end;
+        let line = self.src[end..].lines().next().unwrap_or("").trim_end();
+        let label = line.trim_start();
+        let mut attrs = None;
+        if label.starts_with("{#") {
+            let at = end + line.len() - label.len();
+            match parse_attrs(label, self.origin.at(at)) {
+                Ok(a) => attrs = Some(a),
+                Err((m, s)) => self.p.err("N111", m, s),
+            }
+            end += line.len();
+            while self.events.get(self.i).is_some_and(|(e, r)| matches!(e, Event::Text(_)) && r.end <= end) {
+                self.i += 1;
+            }
+        }
+        let origin = self.origin;
+        let tex_at = range.start + 2;
+        Some(self.p.equation(t, &|i| origin.at(tex_at + i), attrs.as_ref(), origin.span(&(range.start..end))))
+    }
+
+    /// The rest of a paragraph, with display math as blocks of its own.
+    fn paragraph(&mut self, span: Span) -> Vec<Block> {
+        let mut out = vec![];
+        let mut run = vec![];
+        while self.i < self.events.len() {
+            if let Event::End(TagEnd::Paragraph) = self.events[self.i].0 {
+                self.i += 1;
+                break;
+            }
+            if let Some(math) = self.display() {
+                out.extend(split_para(merge_text(std::mem::take(&mut run)), span.clone()));
+                out.extend(math);
+            } else {
+                run.extend(self.inline_one());
+            }
+        }
+        out.extend(split_para(merge_text(run), span));
+        out
     }
 
     fn blocks(&mut self, until: Option<TagEnd>) -> Vec<Block> {
@@ -1237,10 +1597,7 @@ impl MdBuilder<'_, '_, '_> {
             self.i += 1;
             match ev {
                 Event::End(t) if Some(*t) == until => return out,
-                Event::Start(Tag::Paragraph) => {
-                    let inl = self.inlines(TagEnd::Paragraph);
-                    out.extend(split_para(inl, span));
-                }
+                Event::Start(Tag::Paragraph) => out.extend(self.paragraph(span)),
                 Event::Start(Tag::Heading { level, id, attrs, classes }) => {
                     // The markdown parser drops one-letter attributes, so `{-}`
                     // is read from the heading's own line.
@@ -1350,31 +1707,10 @@ impl MdBuilder<'_, '_, '_> {
                 }
                 Event::Start(Tag::HtmlBlock) => {}
                 Event::End(TagEnd::HtmlBlock) => {}
-                Event::DisplayMath(t) => {
-                    if let Some(b) = self.math_block(t, range) {
-                        out.push(b);
-                    }
-                }
                 _ => {}
             }
         }
         out
-    }
-
-    fn math_block(&mut self, t: &str, range: &std::ops::Range<usize>) -> Option<Block> {
-        let span = self.span(range);
-        let tex_at = span.start + 2;
-        match math::parse(t) {
-            Ok(m) => Some(Block { span, id: None, kind: BlockKind::Math { math: m, number: None } }),
-            Err(e) => {
-                let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
-                if let Some(h) = e.help {
-                    d = d.help(h);
-                }
-                self.p.diags.push(d);
-                None
-            }
-        }
     }
 
     /// List items hold blocks; tight items hold bare text.
@@ -1383,20 +1719,22 @@ impl MdBuilder<'_, '_, '_> {
         let mut loose: Vec<Inline> = vec![];
         let mut loose_span = 0..0;
         while self.i < self.events.len() {
+            if let Some(math) = self.display() {
+                out.extend(split_para(std::mem::take(&mut loose), loose_span.clone()));
+                out.extend(math);
+                continue;
+            }
             let (ev, range) = &self.events[self.i];
             match ev {
                 Event::End(TagEnd::Item) => {
                     self.i += 1;
                     break;
                 }
-                Event::Start(Tag::Paragraph | Tag::List(_) | Tag::CodeBlock(_) | Tag::BlockQuote(_) | Tag::Heading { .. } | Tag::Table(_)) | Event::Rule | Event::DisplayMath(_) => {
+                Event::Start(Tag::Paragraph | Tag::List(_) | Tag::CodeBlock(_) | Tag::BlockQuote(_) | Tag::Heading { .. } | Tag::Table(_)) | Event::Rule => {
                     if !loose.is_empty() {
                         out.extend(split_para(std::mem::take(&mut loose), loose_span.clone()));
                     }
-                    let mut sub = MdBuilder { p: self.p, src: self.src, base: self.base, events: self.events, i: self.i };
-                    let one = sub.one_block();
-                    self.i = sub.i;
-                    out.extend(one);
+                    out.extend(self.one_block());
                 }
                 _ => {
                     if loose.is_empty() {
@@ -1423,8 +1761,7 @@ impl MdBuilder<'_, '_, '_> {
         };
         match end_tag {
             None => {
-                let mut sub_events = MdBuilder { p: self.p, src: self.src, base: self.base, events: &self.events[start..start + 1], i: 0 };
-                let b = sub_events.blocks(None);
+                let b = self.sub(&self.events[start..start + 1], 0).blocks(None);
                 self.i = start + 1;
                 b
             }
@@ -1445,8 +1782,7 @@ impl MdBuilder<'_, '_, '_> {
                     }
                     j += 1;
                 }
-                let mut sub = MdBuilder { p: self.p, src: self.src, base: self.base, events: &self.events[start..(j + 1).min(self.events.len())], i: 0 };
-                let b = sub.blocks(None);
+                let b = self.sub(&self.events[start..(j + 1).min(self.events.len())], 0).blocks(None);
                 self.i = j + 1;
                 b
             }
@@ -1513,6 +1849,15 @@ impl MdBuilder<'_, '_, '_> {
         match ev {
             Event::Text(t) => {
                 self.bare_refs(range);
+                // Dollars that open nothing arrive one at a time.
+                let at = range.start;
+                if self.src[at..].starts_with("$$") && !self.src[..at].ends_with(['$', '\\']) {
+                    self.p.diags.push(
+                        Diagnostic::warning("N301", "`$$` is printed as typed: no second `$$` closes it here")
+                            .at(self.span(&(at..at + 2)))
+                            .help("close the formula in the same paragraph or list item, or write \\$\\$ for the characters"),
+                    );
+                }
                 vec![Inline::Text(t.to_string())]
             }
             Event::Code(t) => vec![Inline::Code(t.to_string())],
@@ -1531,8 +1876,8 @@ impl MdBuilder<'_, '_, '_> {
                 match math::parse(t) {
                     Ok(m) => vec![Inline::Math(m)],
                     Err(e) => {
-                        let tex_at = span.start + 1;
-                        let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
+                        let tex_at = range.start + 1;
+                        let mut d = Diagnostic::error("N302", e.message).at(self.span(&(tex_at + e.span.start..tex_at + e.span.end)));
                         if let Some(h) = e.help {
                             d = d.help(h);
                         }
@@ -1542,12 +1887,13 @@ impl MdBuilder<'_, '_, '_> {
                 }
             }
             Event::DisplayMath(t) => {
-                // Display math inside a paragraph is split out later.
+                // Set apart only in a paragraph of its own. In a heading or a
+                // table cell it is part of the line.
                 match math::parse(t) {
-                    Ok(m) => vec![Inline::Image { asset: Box::new(AssetRef(display_marker(m))), alt: "\u{0}display".into() }],
+                    Ok(m) => vec![Inline::Math(m)],
                     Err(e) => {
-                        let tex_at = span.start + 2;
-                        let mut d = Diagnostic::error("N302", e.message).at(tex_at + e.span.start..tex_at + e.span.end);
+                        let tex_at = range.start + 2;
+                        let mut d = Diagnostic::error("N302", e.message).at(self.span(&(tex_at + e.span.start..tex_at + e.span.end)));
                         if let Some(h) = e.help {
                             d = d.help(h);
                         }
@@ -1593,12 +1939,7 @@ impl MdBuilder<'_, '_, '_> {
     }
 }
 
-/// A marker carried through an inline run for display math.
-fn display_marker(m: math::Math) -> Asset {
-    Asset { path: m.tex.clone(), format: AssetFormat::Svg, bytes: std::sync::Arc::new(vec![]), width: 0.0, height: 0.0 }
-}
-
-/// Split a paragraph around display math and standalone images.
+/// A run of text as a paragraph, or as an image when that is all it holds.
 fn split_para(inl: Vec<Inline>, span: Span) -> Vec<Block> {
     let mut out = vec![];
     let mut cur: Vec<Inline> = vec![];
@@ -1609,15 +1950,9 @@ fn split_para(inl: Vec<Inline>, span: Span) -> Vec<Block> {
         }
     };
     let only_image = inl.iter().filter(|i| !matches!(i, Inline::SoftBreak) && !matches!(i, Inline::Text(t) if t.trim().is_empty())).count() == 1
-        && inl.iter().any(|i| matches!(i, Inline::Image { alt, .. } if !alt.starts_with('\u{0}')));
+        && inl.iter().any(|i| matches!(i, Inline::Image { .. }));
     for i in inl {
         match i {
-            Inline::Image { asset, alt } if alt == "\u{0}display" => {
-                push_cur(&mut cur, &mut out);
-                if let Ok(m) = math::parse(&asset.0.path) {
-                    out.push(Block { span: span.clone(), id: None, kind: BlockKind::Math { math: m, number: None } });
-                }
-            }
             Inline::Image { asset, alt } if only_image => {
                 out.push(Block { span: span.clone(), id: None, kind: BlockKind::Image { asset: asset.0, alt, caption: vec![], number: None, width: None } });
             }

@@ -297,7 +297,7 @@ impl<'a> Deck<'a> {
                             }
                         }
                     }
-                    if q.is_empty() || q[0].math.is_some() {
+                    if q.is_empty() || q[0].math.is_some() || !matches!(q[0].bullet, Bullet::None) {
                         q.insert(0, Para::new(vec![], size, color));
                     }
                     q[0].runs.splice(0..0, head);
@@ -393,6 +393,13 @@ impl<'a> Deck<'a> {
                             None => Bullet::Char,
                         };
                         p.indent = -step;
+                        // Centered, an equation would carry its item's
+                        // number along to the middle of the slide.
+                        if let Some(m) = p.math.take() {
+                            p.align = Al::L;
+                            p.mar_l = mar + step;
+                            p.runs.push(Run { math: Some(m), ..self.base() });
+                        }
                         p.before = if k == 0 { size * 0.45 } else { size * 0.3 };
                         first = false;
                     } else {
