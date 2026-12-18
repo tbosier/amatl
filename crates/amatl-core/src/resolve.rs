@@ -195,23 +195,28 @@ fn number(doc: &mut Document, diags: &Diags) {
 
 /// Visit every inline run in the document, in reading order.
 fn each_run(doc: &mut Document, f: &mut dyn FnMut(&mut Vec<Inline>)) {
-    let visit = |blocks: &mut Vec<Block>, f: &mut dyn FnMut(&mut Vec<Inline>)| {
+    each_run_seen(doc, &mut |run, _| f(run));
+}
+
+/// The same, saying whether the audience sees the run (false in notes).
+fn each_run_seen(doc: &mut Document, f: &mut dyn FnMut(&mut Vec<Inline>, bool)) {
+    let visit = |blocks: &mut Vec<Block>, seen: bool, f: &mut dyn FnMut(&mut Vec<Inline>, bool)| {
         walk_mut(blocks, &mut |b| {
             for run in inlines_mut(b) {
-                f(run);
+                f(run, seen);
             }
         });
     };
-    visit(&mut doc.blocks, f);
+    visit(&mut doc.blocks, true, f);
     for s in &mut doc.slides {
-        f(&mut s.title);
-        visit(&mut s.blocks, f);
-        visit(&mut s.notes, f);
+        f(&mut s.title, true);
+        visit(&mut s.blocks, true, f);
+        visit(&mut s.notes, false, f);
     }
     let order = doc.footnote_order.clone();
     for k in order {
         if let Some(n) = doc.footnotes.get_mut(&k) {
-            visit(&mut n.body, f);
+            visit(&mut n.body, true, f);
         }
     }
 }
@@ -353,8 +358,11 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     }
     // Pass 1: check, resolve references, gather citation groups.
     let mut groups: Vec<Vec<Cited>> = vec![];
+    // Whether the audience sees each group: one in the speaker notes only
+    // must not put its source on a References slide.
+    let mut seen: Vec<bool> = vec![];
     let mut bad_cite = false;
-    each_run(doc, &mut |run| {
+    each_run_seen(doc, &mut |run, public| {
         walk_inlines_mut(run, &mut |i| {
             let Inline::Pending { raw, span } = i else { return };
             let pieces = match parse_pending(raw) {
@@ -431,6 +439,7 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
             }
             *i = Inline::Cite { keys: group.iter().map(|c| c.key.clone()).collect(), body: vec![] };
             groups.push(group);
+            seen.push(public);
         });
     });
     let _ = bad_cite;
@@ -441,15 +450,23 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     if groups.is_empty() {
         return;
     }
-    let out = match cite::render(&lib, &doc.meta.citation_style, &doc.meta.language, &groups) {
+    // The groups the audience sees go first, so that numbers on the slides
+    // run 1, 2, ... in the order of the list.
+    let order: Vec<usize> = (0..groups.len()).filter(|&k| seen[k]).chain((0..groups.len()).filter(|&k| !seen[k])).collect();
+    let ordered: Vec<Vec<Cited>> = order.iter().map(|&k| groups[k].clone()).collect();
+    let out = match cite::render(&lib, &doc.meta.citation_style, &doc.meta.language, &ordered) {
         Ok(o) => o,
         Err(e) => {
             diags.push(Diagnostic::error("N141", format!("citations could not be formatted: {e}")));
             return;
         }
     };
-    // Pass 2: fill citation bodies in the same order.
-    let mut rendered = out.citations.into_iter();
+    // Pass 2: fill citation bodies in reading order.
+    let mut bodies = vec![vec![]; groups.len()];
+    for (k, body) in order.iter().zip(out.citations) {
+        bodies[*k] = body;
+    }
+    let mut rendered = bodies.into_iter();
     each_run(doc, &mut |run| {
         walk_inlines_mut(run, &mut |i| {
             if let Inline::Cite { body, .. } = i {
@@ -459,8 +476,12 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
             }
         });
     });
-    doc.bibliography = out.bibliography;
+    let public: std::collections::HashSet<&str> = groups.iter().zip(&seen).filter(|g| *g.1).flat_map(|g| g.0.iter().map(|c| c.key.as_str())).collect();
+    doc.bibliography = out.bibliography.into_iter().filter(|b| public.contains(b.key.as_str())).collect();
     doc.numeric_citations = out.numeric;
+    if doc.bibliography.is_empty() {
+        return;
+    }
     // A bibliography block appears where the author put it, or at the end of
     // the main matter.
     let mut placed = false;

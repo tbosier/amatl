@@ -579,7 +579,10 @@ notes, which show in the web deck's notes panel and in PowerPoint's notes.
 the PowerPoint file to can read them. Before you share a deck, put
 `notes: false` in its front matter and build again. The notes stay in your
 source and are left out of every output, along with any source that only
-the notes cite. The PDF never holds notes.
+the notes cite. The PDF never holds notes. With notes on, a source that only
+the notes cite is still left off the References slide: the notes show the
+citation, and numbered citations in the notes come after the ones on the
+slides.
 A `::: notes` line in a quote, or indented by four spaces or more, is read
 as slide text, and `amatl check` warns about it.
 

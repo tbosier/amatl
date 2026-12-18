@@ -388,3 +388,30 @@ fn percent_in_text_is_a_percent_sign() {
     let h = crate::html::render(&doc);
     assert!(!h.contains(">C<"), "{h}");
 }
+
+/// A source cited only in the speaker notes stays out of the audience's
+/// References, in every output; the notes still cite it.
+#[test]
+fn a_source_cited_only_in_notes_is_not_listed() {
+    const BIB: &[(&str, &str)] = &[("refs.bib", "@article{bayes1763, author={Bayes, Thomas}, title={Secret Essay Title}, journal={Phil. Trans.}, year={1763}}\n@book{gelman2013, author={Gelman, Andrew}, title={Public Book Title}, publisher={CRC}, year={2013}}\n")];
+    for style in ["author-date", "numeric"] {
+        let head = format!("---\nkind: deck\nbibliography: refs.bib\ncitation-style: {style}\n---\n\n# First\n\n");
+        let doc = clean(&format!("{head}Visible\n\n::: notes\nPrivate [@bayes1763].\n:::\n"), BIB);
+        assert_eq!(doc.slides.len(), 1, "{style}");
+        for (name, text) in outputs(&doc) {
+            assert!(!text.contains("Secret Essay"), "{style} {name}");
+        }
+        assert!(format!("{:?}", doc.slides[0].notes).contains("1763") || style == "numeric", "{style}");
+        // With a public citation the list holds only that one.
+        let doc = clean(&format!("{head}See [@gelman2013].\n\n::: notes\nPrivate [@bayes1763].\n:::\n"), BIB);
+        assert_eq!(doc.slides.len(), 2, "{style}");
+        for (name, text) in outputs(&doc) {
+            assert!(!text.contains("Secret Essay"), "{style} {name}");
+        }
+        assert!(outputs(&doc)[0].1.contains("Public Book"), "{style}");
+        // Numbers on the slides run 1, 2, ... in the order of the list.
+        if style == "numeric" {
+            assert!(format!("{:?}", doc.slides[0].blocks).contains("[1]"), "{:?}", doc.slides[0].blocks);
+        }
+    }
+}
