@@ -159,9 +159,15 @@ fn arity(cmd: &str) -> usize {
 }
 
 /// True when the text so far has opened a diagram and not closed it.
+/// A label in quotes is ordinary math, where the macro is the author's.
 fn in_diagram(text: &str) -> bool {
-    let open = text.rfind(super::cd::BEGIN);
-    open.is_some() && open > text.rfind(super::cd::END)
+    let Some(open) = text.rfind(super::cd::BEGIN) else { return false };
+    if text.rfind(super::cd::END).is_some_and(|end| end > open) {
+        return false;
+    }
+    let b = text[open..].as_bytes();
+    let quotes = (0..b.len()).filter(|&i| b[i] == b'"' && (i == 0 || b[i - 1] != b'\\')).count();
+    quotes % 2 == 0
 }
 
 fn takes_option(cmd: &str) -> bool {

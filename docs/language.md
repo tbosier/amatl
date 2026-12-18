@@ -304,7 +304,7 @@ is an error.
   on purpose, use `\renewcommand`.
 - Inside a diagram, `\arrow`, `\ar` and the short forms such as `\rar`
   always draw arrows, as in LaTeX. A macro with one of those names applies
-  only outside diagrams.
+  outside diagrams and in quoted arrow labels.
 - A macro that uses itself is an error. So is a formula that expands past
   16 KB, or a document whose macros put more than 4 MB through expansion.
 - An error inside a macro points at the place where you used it and names

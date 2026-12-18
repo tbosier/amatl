@@ -368,6 +368,9 @@ fn macros_do_not_replace_diagram_arrows() {
         // Outside a diagram the macro is the author's.
         let doc = clean(&format!("---\n{front}\n---\n\n$\\ar$\n"), &[]);
         assert!(crate::html::render(&doc).contains("\u{3b1}"), "{front}");
+        // So is a label in quotes, which is ordinary math.
+        let doc = clean(&format!("---\n{front}\n---\n\n$$\n\\begin{{tikzcd}}A \\arrow[r, \"\\ar\"] & B\\end{{tikzcd}}\n$$\n"), &[]);
+        assert!(crate::html::render(&doc).contains("\u{3b1}"), "{front}");
     }
 }
 
