@@ -219,7 +219,7 @@ impl Visual {
             (None, None) => Scene::default(),
         }
     }
-    /// The data behind a chart, for companion tables.
+    /// The plotted columns of a chart's data, for companion tables.
     pub fn data(&self) -> Option<Table> {
         self.chart.as_ref().map(|c| c.grid.to_table())
     }

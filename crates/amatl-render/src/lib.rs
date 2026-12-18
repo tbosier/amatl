@@ -7,6 +7,9 @@ mod plan;
 pub mod pptx;
 
 #[cfg(test)]
+mod trust;
+
+#[cfg(test)]
 mod tests {
     use amatl_core::assets::NoFiles;
     use amatl_core::Diags;
@@ -49,7 +52,7 @@ mod tests {
         assert!(h.contains(&format!("'sha256-{hash}'")));
     }
 
-    fn unzip(b: &[u8]) -> std::collections::BTreeMap<String, String> {
+    pub fn unzip(b: &[u8]) -> std::collections::BTreeMap<String, String> {
         use std::io::Read;
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).unwrap();
         let mut out = std::collections::BTreeMap::new();
@@ -94,6 +97,56 @@ mod tests {
         assert!(!f["ppt/slides/slide3.xml"].contains("<p:transition"), "first frame does not");
         assert!(f["ppt/slides/slide5.xml"].contains("<a:tbl>"));
         assert!(f["[Content_Types].xml"].contains("/ppt/notesSlides/notesSlide2.xml"));
+    }
+
+    /// The PDF writer must set every symbol, in a class that spaces it as TeX
+    /// does.
+    #[test]
+    fn pdf_sets_every_symbol() {
+        use amatl_core::math::{symbols::SYMBOLS, typst::RECLASS, Class};
+        use typst::utils::default_math_class;
+        let mut t = String::new();
+        for (name, _, _) in SYMBOLS {
+            t += &format!("$a \\{name} b$, $x^\\{name}$ and ${{\\{name}}}$\n\n");
+        }
+        t += "$\\xrightarrow[a]{b} \\xmapsto{} \\mathop{X}_i \\mathbin{R} \\inferrule[\\to I]{\\inferrule*[left=Cut]{ }{B} \\\\ C}{D}$\n";
+        let (_, diags) = crate::pdf::pdf(&doc(&t)).expect("the PDF compiles");
+        assert!(diags.is_empty(), "{diags:?}");
+        for (name, t, class) in SYMBOLS {
+            for c in t.chars().filter(|c| !RECLASS.contains(*c) && !"|‖:".contains(*c)) {
+                let theirs = default_math_class(c).map(|m| format!("{m:?}")).unwrap_or("Normal".into());
+                let ours: &[&str] = match class {
+                    // A unary sign such as ¬ spaces as an ordinary one.
+                    Class::Ord => &["Normal", "Alphabetic", "Special", "Unary"],
+                    Class::Op => &["Large"],
+                    Class::Bin => &["Binary", "Vary"],
+                    Class::Rel => &["Relation"],
+                    Class::Open => &["Opening"],
+                    Class::Close => &["Closing"],
+                    Class::Punct => &["Punctuation"],
+                };
+                assert!(ours.contains(&theirs.as_str()), "\\{name} {c}: {class:?} here, {theirs} in Typst; add it to RECLASS");
+            }
+        }
+    }
+
+    const NOTATION: &str = "---\nkind: deck\ntitle: T\nmacros:\n  \\N: \\mathbb{N}\n  \\seq: '#1 \\vdash #2'\n---\n\n# Over $\\N$\n\n$$\n\\inferrule[MP]{\\inferrule{\\seq{\\Box a}{\\N}}{b} \\\\ c}{\\seq{a \\xrightarrow{f} b}{c}}\n$$\n\nInline $x_\\N \\mathrel{R} y$.\n\n| a |\n|---|\n| $\\seq{A}{\\N}$ |\n";
+
+    #[test]
+    fn macros_and_rules_reach_every_output() {
+        let d = doc(NOTATION);
+        let h = crate::html::render(&d);
+        let maths: Vec<&str> = h.split("<math").skip(1).map(|m| &m[..m.find("</math>").unwrap()]).collect();
+        assert_eq!(maths.len(), 4);
+        assert!(maths.iter().all(|m| m.contains("ℕ") && !m.contains("\\N") && !m.contains("\\seq")), "{maths:?}");
+        assert_eq!(maths[1].matches("<mfrac>").count(), 2);
+        let src = crate::pdf::source(&d).0;
+        assert!(src.matches('ℕ').count() >= 4 && !src.contains("seq"));
+        crate::pdf::pdf(&d).expect("the PDF compiles");
+        let f = unzip(&crate::pptx::pptx(&d).unwrap().0);
+        let s = &f["ppt/slides/slide2.xml"];
+        assert!(s.contains("<m:oMath") && s.contains("ℕ") && s.contains("⊢") && s.contains("<m:groupChr>"));
+        assert!(!s.contains("\\N") && !s.contains("\\seq"));
     }
 
     /// A slide reference prints the number in that slide's footer.
@@ -222,6 +275,20 @@ mod tests {
             let v = d.take();
             assert!(v.iter().any(|x| x.code == "N302" && x.message.contains("does not fit") && x.span.is_some()), "{t}: {v:?}");
         }
+    }
+
+    #[test]
+    fn macros_work_in_cells_and_labels_and_errors_point_at_the_use() {
+        let head = "---\nmacros:\n  \\C: \\mathcal{C}\n  \\bad: \\frac{1}\n---\n\n";
+        let h = crate::html::render(&doc(&format!("{head}$$\n\\begin{{tikzcd}}\n\\C \\rar[\"\\C\"] & \\llbracket B \\rrbracket\n\\end{{tikzcd}}\n$$\n")));
+        assert!(h.contains("aria-label=\"Diagram with 1 row and 2 columns. Row 1: 𝒞, ⟦B⟧. Arrows: 𝒞 from 𝒞 to ⟦B⟧."), "{}", &h[h.find("class=\"cd\"").unwrap_or(0)..][..300]);
+        let t = format!("{head}$$\n\\begin{{tikzcd}}\nA \\rar[\"\\bad\"] & B\n\\end{{tikzcd}}\n$$\n");
+        let d = Diags::default();
+        amatl_core::compile(&t, &NoFiles, None, &d);
+        let v = d.take();
+        let at = v.iter().find(|x| x.code == "N302").and_then(|x| x.span.clone()).expect("an error with a place");
+        let use_at = t.find("\\bad\"").unwrap();
+        assert!((use_at..use_at + 6).contains(&at.start), "{at:?} {use_at} {v:?}");
     }
 
     /// A part that appears in both frames has the same key in both.

@@ -78,18 +78,18 @@ fn lex(line: &str) -> Result<Vec<Tok>, String> {
             while j < line.len() {
                 let ch = line[j..].chars().next().unwrap();
                 j += ch.len_utf8();
-                match ch {
-                    '\\' => {
-                        if let Some(n) = line[j..].chars().next() {
-                            s.push(n);
-                            j += n.len_utf8();
-                        }
+                match (ch, b.get(j)) {
+                    // As in block options: only a quote is escaped, and any
+                    // other backslash is itself.
+                    ('\\', Some(b'"')) => {
+                        s.push('"');
+                        j += 1;
                     }
-                    '"' => {
+                    ('"', _) => {
                         closed = true;
                         break;
                     }
-                    ch => s.push(ch),
+                    _ => s.push(ch),
                 }
             }
             if !closed {

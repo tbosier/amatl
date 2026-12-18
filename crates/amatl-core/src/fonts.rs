@@ -163,6 +163,29 @@ mod tests {
         }
     }
 
+    /// The same for the web font, which holds the ranges its build script
+    /// names, and for the signs that `\not` makes.
+    #[test]
+    fn every_symbol_is_in_the_web_font() {
+        let script = include_str!("../../../tools/build_fonts.py");
+        let number = |s: &str| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16);
+        let text = &script[script.find("TEXT = [").unwrap()..script.find("def websub").unwrap()];
+        let math = &script[script.find("websub(n, TEXT + [").unwrap()..];
+        let math = &math[..math.find(']').unwrap()];
+        let ranges: Vec<(u32, u32)> = [text, math]
+            .iter()
+            .flat_map(|t| t.split('(').filter_map(|p| p.split(')').next()?.split_once(',')))
+            .filter_map(|(a, b)| Some((number(a).ok()?, number(b).ok()?)))
+            .collect();
+        assert!(ranges.len() > 20, "{ranges:?}");
+        let table = crate::math::symbols::SYMBOLS.iter();
+        let negated = table.clone().filter_map(|s| crate::math::symbols::negated(s.1));
+        for c in table.map(|s| s.1).chain(negated).flat_map(str::chars) {
+            assert!(has_glyph(c, Font::Math), "{c} U+{:04X}", c as u32);
+            assert!(ranges.iter().any(|r| (r.0..=r.1).contains(&(c as u32))), "{c} U+{:04X} is not in the web font", c as u32);
+        }
+    }
+
     #[test]
     fn web_subsets_exist() {
         for f in FONTS {

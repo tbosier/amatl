@@ -90,8 +90,8 @@ amatl check paper.md
 amatl build paper.md --out out
 ```
 
-`check` reports every problem with its line and a suggested fix, and
-writes nothing. `build` writes `out/paper.pdf` and `out/paper.html`. The
+`check` reports every problem a build would, with a suggested fix and
+usually the line, and writes nothing. `build` writes `out/paper.pdf` and `out/paper.html`. The
 HTML file is self-contained: email it, put it on a USB stick, open it on a
 plane.
 
@@ -131,6 +131,10 @@ text, tables and shapes that anyone can edit. In the web version, press
 the arrow keys to move, `N` for speaker notes and `Escape` to see every
 slide at once.
 
+The speaker notes are inside `talk.html` and `talk.pptx`, where anyone you
+send them to can read them. To share a deck without them, add
+`notes: false` to the front matter and build again.
+
 ## 8. An animation
 
 An animation is a figure with frames. Copy `posterior_day3.csv`,
@@ -159,6 +163,10 @@ Each block needs more colons than the one inside it. On the web, with
 `transition=morph`, each line moves and stretches from where it was to
 where it is now. In the PDF every frame prints small and labeled. In
 PowerPoint each frame is a slide.
+
+If the frames differ only in their data, one CSV file and one chart are
+enough. See
+[An animated chart from one table](language.md#an-animated-chart-from-one-table).
 
 `examples/talk` in this repository is a full deck built this way.
 

@@ -941,6 +941,9 @@ impl T<'_> {
                             }
                             match &b.kind {
                                 BlockKind::Para(v) => body += &self.inl(v),
+                                BlockKind::Math { math, .. } => {
+                                    let _ = write!(body, "$ {} $", tmath::write(math));
+                                }
                                 _ => body += &esc_text(&block_text(b)),
                             }
                         }

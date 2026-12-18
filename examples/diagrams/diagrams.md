@@ -54,7 +54,8 @@ $$
 
 # Adjunctions
 
-The left adjoint goes on top, and the turnstile points at it.
+The left adjoint $F$ goes on top. A phantom arrow puts $\perp$ between the
+two categories.
 
 $$
 \begin{tikzcd}[column sep=large]

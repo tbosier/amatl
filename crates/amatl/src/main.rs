@@ -44,9 +44,10 @@ enum Cmd {
         #[arg(long)]
         strict: bool,
     },
-    /// Check a document and report problems without writing anything.
+    /// Report every problem a build would, without writing anything.
     Check {
         file: PathBuf,
+        /// Treat warnings as errors.
         #[arg(long)]
         strict: bool,
     },
@@ -147,12 +148,48 @@ fn report(file: &Path, c: &Compiled, extra: &[Diagnostic], strict: bool) -> bool
     errors > 0 || (strict && warnings > 0)
 }
 
+/// Each output's extension and bytes, and the warnings making them gave.
+type Made = (Vec<(&'static str, Vec<u8>)>, Vec<Diagnostic>);
+
+/// Make every output in memory and print all the problems found on the way.
+/// None means the build must stop. `check` and `build` both go through here,
+/// so they cannot disagree about a document.
+fn outputs(file: &Path, c: &Compiled, to: &[Format], strict: bool) -> Result<Option<Made>, String> {
+    if c.diags.iter().any(|d| d.severity == Severity::Error) {
+        report(file, c, &[], strict);
+        return Ok(None);
+    }
+    let formats: &[Format] = match to {
+        [] if c.doc.meta.kind == Kind::Deck => &[Format::Html, Format::Pdf, Format::Pptx],
+        [] => &[Format::Html, Format::Pdf],
+        to => to,
+    };
+    let mut later: Vec<Diagnostic> = vec![];
+    let mut rendered = vec![];
+    for f in formats {
+        let made = match f {
+            Format::Html => Ok(("html", (amatl_render::html::render(&c.doc).into_bytes(), vec![]))),
+            Format::Pdf => amatl_render::pdf::pdf(&c.doc).map(|r| ("pdf", r)),
+            Format::Pptx => amatl_render::pptx::pptx(&c.doc).map(|r| ("pptx", r)),
+        };
+        match made {
+            Ok((ext, (bytes, w))) => {
+                later.extend(w);
+                rendered.push((ext, bytes));
+            }
+            Err(e) => {
+                report(file, c, &later, strict);
+                return Err(e);
+            }
+        }
+    }
+    Ok((!report(file, c, &later, strict)).then_some((rendered, later)))
+}
+
 fn check(file: &Path, strict: bool) -> Result<ExitCode, String> {
     let c = compile(file, None)?;
-    if report(file, &c, &[], strict) {
-        return Ok(ExitCode::from(1));
-    }
-    if c.diags.is_empty() {
+    let Some((_, later)) = outputs(file, &c, &[], strict)? else { return Ok(ExitCode::from(1)) };
+    if c.diags.is_empty() && later.is_empty() {
         eprintln!("{}: no problems found", name(file));
     }
     Ok(ExitCode::SUCCESS)
@@ -161,19 +198,14 @@ fn check(file: &Path, strict: bool) -> Result<ExitCode, String> {
 fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, strict: bool) -> Result<ExitCode, String> {
     let t0 = Instant::now();
     let c = compile(file, theme)?;
-    let formats: Vec<Format> = if to.is_empty() {
-        if c.doc.meta.kind == Kind::Deck {
-            vec![Format::Html, Format::Pdf, Format::Pptx]
-        } else {
-            vec![Format::Html, Format::Pdf]
-        }
-    } else {
-        to.to_vec()
-    };
-    if report(file, &c, &[], strict) {
+    // Everything is made first, then every file is written beside its target,
+    // and only then are they renamed into place. A render failure, a warning
+    // under --strict or a failed write leaves the previous files untouched
+    // instead of a mix of old and new.
+    let Some((rendered, _)) = outputs(file, &c, to, strict)? else {
         eprintln!("nothing was written");
         return Ok(ExitCode::from(1));
-    }
+    };
     let default_out = out.is_none();
     let dir = match out {
         Some(o) => o.to_path_buf(),
@@ -190,36 +222,7 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
     };
     refuse_link(&dir)?;
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
-    // Render everything, then write every file beside its target, and only
-    // then rename them into place. A render failure, a warning under
-    // --strict or a failed write leaves the previous files untouched
-    // instead of a mix of old and new.
-    let mut later: Vec<Diagnostic> = vec![];
-    let mut rendered = vec![];
-    for f in formats {
-        let (ext, bytes) = match f {
-            Format::Html => ("html", amatl_render::html::render(&c.doc).into_bytes()),
-            Format::Pdf => {
-                let (b, w) = amatl_render::pdf::pdf(&c.doc)?;
-                later.extend(w);
-                ("pdf", b)
-            }
-            Format::Pptx => {
-                let (b, w) = amatl_render::pptx::pptx(&c.doc)?;
-                later.extend(w);
-                ("pptx", b)
-            }
-        };
-        rendered.push((dir.join(format!("{stem}.{ext}")), bytes));
-    }
-    let stop = !later.is_empty() && {
-        let only = Compiled { doc: c.doc.clone(), diags: vec![], text: c.text.clone() };
-        report(file, &only, &later, strict)
-    };
-    if stop {
-        eprintln!("nothing was written");
-        return Ok(ExitCode::from(1));
-    }
+    let rendered: Vec<_> = rendered.into_iter().map(|(ext, bytes)| (dir.join(format!("{stem}.{ext}")), bytes)).collect();
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     refuse_link(&dir)?;
     // A target that is a folder would fail at the rename, after other files
@@ -261,7 +264,7 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
         }
     }
     eprintln!("done in {:.1}s", t0.elapsed().as_secs_f64());
-    Ok(if stop { ExitCode::from(1) } else { ExitCode::SUCCESS })
+    Ok(ExitCode::SUCCESS)
 }
 
 fn size(n: usize) -> String {

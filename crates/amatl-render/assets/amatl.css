@@ -59,9 +59,14 @@ math{font-family:var(--math);font-size:1.04em}
 mrow.ol{border-top:.065em solid currentColor;padding-top:.08em}
 mrow.ul{border-bottom:.065em solid currentColor;padding-bottom:.08em}
 mrow.bx{border:.065em solid currentColor;padding:.18em .3em}
-mtable.al mtd:nth-child(odd){text-align:right;padding-right:0}
-mtable.al mtd:nth-child(even){text-align:left;padding-left:0}
-mtable.cs mtd{text-align:left;padding-right:1.1em}
+mtable.al>mtr>mtd:nth-child(odd){text-align:right;padding-right:0}
+mtable.al>mtr>mtd:nth-child(even){text-align:left;padding-left:0}
+mtable.cs>mtr>mtd{text-align:left;padding-right:1.1em}
+mtable.ir{math-depth:0}
+mtable.ir>mtr>mtd{vertical-align:bottom;padding:0 .9em}
+mtable.ir>mtr>mtd:first-child{padding-left:0}
+mtable.ir>mtr>mtd:last-child{padding-right:0}
+mrow.il{font-size:.8em}
 
 /* Commutative diagrams are laid out in em by the compiler, arrows under
    math. A diagram wider than its column shrinks, and scrolls when it would
@@ -171,6 +176,10 @@ p img{vertical-align:middle;max-height:1.6em}
 .js .anim[data-transition=slide] .frame.on{transform:none}
 .js .anim[data-transition=slide] .frame.past{transform:translateX(-1.5rem)}
 .js .anim[data-transition=none] .frame,.js .anim[data-transition=morph] .frame{transition:none}
+/* Hidden frames of a morph hide by visibility alone, so a mark that leaves
+   can stay in sight while it fades. */
+.js .anim[data-transition=morph] .frame{opacity:1}
+.js .anim .frame:not(.on) .frame{visibility:hidden}
 .js .anim .ctl{display:flex;align-items:center;gap:.9rem;margin-top:.9rem;font:500 .86rem/1 var(--sans)}
 .anim [data-key]{transform-box:fill-box}
 .anim .hl{animation:hl calc(var(--dur) * 3) ease-out}

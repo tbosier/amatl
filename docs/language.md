@@ -33,11 +33,13 @@ bibliography: refs.bib
 | `cover` | `true`, `false` | `true` for reports and books, else `false` |
 | `bibliography` | path to a BibTeX file | none |
 | `citation-style` | `author-date` (the same as `chicago-author-date`), `apa`, `numeric` (the same as `ieee`), `nature`, `mla`, `american-physics-society` | `author-date` |
+| `macros` | your own math commands (see [Your own notation](#your-own-notation)) | none |
 | `language` | a language tag such as `en` or `fr` | `en` |
 | `keywords` | a list, or text separated by commas | none |
 | `aspect` (decks) | `"16:9"` or `"4:3"`, with the quotes | `"16:9"` |
 | `title-slide` (decks) | `true`, `false` | `true` |
 | `pptx-fonts` (decks) | `theme` (the bundled fonts) or `safe` (Arial, Georgia, Courier New) | `theme` |
+| `notes` (decks) | `true`, `false`: whether speaker notes go into the files | `true` |
 
 Papers, books and notes default to `monograph`, reports to `executive`, and
 decks to `lecture`. A custom `ink` must reach 4.5:1 contrast on the page, or
@@ -79,7 +81,20 @@ The prefixes are `sec`, `app`, `fig`, `tbl`, `eq`, `thm`, `lem`, `prop`,
 `cor`, `def`, `ex`, `rem` and `slide`. A label that does not exist is an
 error that points at the reference.
 
-Write references inside brackets. A bare `@fig:trend` prints as typed, and
+To point at a part of something, put it after a comma. The words print
+after the number, as you typed them:
+
+| You write | You get |
+|---|---|
+| `[@thm:key, (2)]` | Theorem 1 (2) |
+| `[@thm:key, part (b)]` | Theorem 1 part (b) |
+| `[@fig:trend, left; @tbl:costs]` | Figure 2 left and Table 1 |
+
+They are plain text: math, emphasis, semicolons and square brackets there
+are errors.
+
+Write references inside brackets of their own. A bare `@fig:trend`, or one
+with words in front of it as in `[see @fig:trend]`, prints as typed, and
 `amatl check` warns about it.
 
 Headings are numbered by default. Put `{-}` or `{.unnumbered}` after a
@@ -105,11 +120,40 @@ $$
 $$ {#eq:posterior}
 ```
 
+Display math can sit inside a list item. Indent it like the rest of the
+item's text. It stays in the item, and it can have a label:
+
+```markdown
+1. The weights sum to one:
+   $$
+   \sum_i w_i = 1
+   $$ {#eq:weights}
+2. By [@eq:weights], the mean is defined.
+```
+
 The math language is the LaTeX subset that people use in papers: scripts,
 `\frac`, `\sqrt`, Greek letters, `\sum` and `\int` with limits, operators
 such as `\Pr` and `\log`, accents, `\left( ... \right)`, `matrix`,
 `pmatrix`, `cases`, `aligned` and `gathered`, `\text{...}`, `\mathbb`,
 `\mathcal` and `\mathrm`. An unknown command is an error that names it.
+
+The symbols are the ones in the standard LaTeX and amssymb tables: order and
+set relations with their negated forms, turnstiles from `\vdash` to
+`\nVDash`, arrows, `\Box` and `\Diamond`, `\ltimes` and `\rtimes`, corners
+such as `\ulcorner`, and so on. `\not` before a relation gives its
+crossed-out form when Unicode has one. `\mathrel{...}` and `\mathbin{...}`
+space a sign of your own as a relation or an operator, and `\mathop{...}`
+sets limits under a word, as in lim.
+
+- Names that differ from another sign only in size or weight, such as
+  `\shortmid` and `\thicksim`, print that other sign.
+- Some amssymb signs have no Unicode character or no glyph in the math font,
+  such as `\nleqslant` and `\varsubsetneq`. Each is an error that says what to
+  write instead.
+
+`\xrightarrow[under]{over}` draws an arrow as long as its labels. So do
+`\xleftarrow`, `\xleftrightarrow`, `\xRightarrow`, `\xLeftarrow`,
+`\xLeftrightarrow`, `\xhookrightarrow`, `\xhookleftarrow` and `\xmapsto`.
 
 `\key{name}{...}` gives part of a formula an identity that animation frames
 share, so the part moves instead of fading (see Animation).
@@ -129,7 +173,8 @@ $$ {#eq:square}
 ```
 
 Cells are separated by `&` and rows by `\\`. A cell holds any math listed
-above, or nothing. `\\[1em]` adds space below a row.
+above, or nothing. `\\[1em]` adds space below a row. Your own commands from
+`macros:` work in cells, labels and options.
 
 Write arrows in the cell where they start. The letters `r`, `l`, `u` and `d`
 say where the arrow goes: `\arrow[drr]` ends one row down and two columns to
@@ -180,6 +225,76 @@ holding $A$, is matched in reading order. A diagram has at most 30 rows, 30 colu
 The compiler writes a description for screen readers, such as "f from A to B;
 k (dashed) from C to D".
 
+### Inference rules
+
+`\inferrule[label]{premises}{conclusion}` draws a rule, with the command
+name from the mathpartir package. Put `\\` between premises. A premise can be
+another rule, which makes a proof tree:
+
+```markdown
+$$
+\inferrule[\to I]{
+  \inferrule[\land I]{
+    \inferrule[\land E]{p \land q}{q} \\ r
+  }{q \land r}
+}{p \land q \to q \land r}
+$$
+```
+
+The label is optional and goes to the right of the line. A plain word is set
+as text, and a label with a command in it is read as math. For a label on
+the left, write `\inferrule*[left=Cut]{...}{...}`. Leave the premises empty
+for an axiom: `\inferrule[Ax]{ }{A \vdash A}`.
+
+### Your own notation
+
+Define math commands under `macros:` in the front matter, one to a line:
+
+```yaml
+macros:
+  \N: \mathbb{N}
+  \cl: \operatorname{cl}
+  \set: '\{ #1 \}'
+  \pair: '\langle #1, #2 \rangle'
+```
+
+Then `$\cl U \subseteq \set{x \mid x \in \N}$` works wherever math does:
+text, equations, headings, captions, theorem titles and tables.
+
+`#1` to `#9` stand for arguments, and the highest one says how many the
+command takes. Put any definition with an argument in single quotes, because
+YAML reads a space and then `#` as a comment. A definition that starts with
+`{`, `[` or `|` needs them too. Inside single quotes everything is literal,
+except that a quote mark is written twice: `'#1'''` is f prime. Avoid double
+quotes, where `"\theta"` means a tab and then "heta". Amatl reports an error
+when YAML would change a definition.
+
+You can also paste definitions from a LaTeX preamble, after a `|`:
+
+```yaml
+macros: |
+  % notation
+  \newcommand{\N}{\mathbb{N}}
+  \newcommand{\norm}[2][2]{\| #2 \|_{#1}}
+  \DeclareMathOperator{\cl}{cl}
+  \renewcommand{\phi}{\varphi}
+```
+
+This form takes `\newcommand`, `\renewcommand`, `\providecommand`,
+`\DeclareMathOperator`, and `\def` with plain arguments. Anything else there
+is an error.
+
+- Names are letters only, as in TeX, and a space after a command is dropped,
+  so `\cl U` and `x_\N` work.
+- Where TeX wants one symbol, a macro counts as one. If `\kk` is `k+1`, then
+  `2^\kk` raises all of it.
+- Defining a name that Amatl already knows is an error. To replace a command
+  on purpose, use `\renewcommand`.
+- A macro that uses itself is an error. So is a formula that expands past
+  16 KB, or a document whose macros put more than 4 MB through expansion.
+- An error inside a macro points at the place where you used it and names
+  the macro.
+
 ## Citations
 
 Set `bibliography:` to a BibTeX file and cite by key:
@@ -214,8 +329,21 @@ Right.
 ::::
 ```
 
-Options go in braces after the name. Values with spaces need quotes. An
-option a block does not take is an error that lists the ones it does.
+Options go in braces after the name. Values with spaces need quotes. Inside
+them write `\"` for a quote mark. Every other backslash stays as written,
+so TeX reads the same as anywhere else: `title="The set $\N$"` works, and
+`\\` is a row break, as in `$\inferrule{A \\ B}{C}$`. An option a block
+does not take is an error that lists the ones it does.
+
+Older documents doubled every backslash in quotes, as in `$\\alpha$`. In a
+title or caption that is now a row break followed by the word, so
+`amatl check` warns when `\\` comes right before a letter or `%`.
+
+The `title` of a theorem or a callout and every `caption` may hold math and
+emphasis. Other text options, such as a chart's `title` and `y-label`, are
+plain text, and so are diagram labels and the `title` in the front matter.
+Math in one of those prints as typed. `amatl check` warns when it is
+plainly a formula, as in `$x^2$` or `$\alpha$`.
 
 ### Abstract
 
@@ -271,6 +399,12 @@ Sales grew faster than costs.
 The data come from `data=` (a CSV file) or from one Markdown table inside
 the block. The other text inside is the caption.
 
+The web page prints the plotted numbers in a "Data" table under the chart.
+Only the columns the chart plots go into it, or into any other output. If
+you leave out `x`, the chart takes the first column, and if you leave out
+`y`, it takes the columns after that. Name them when a file holds something
+private.
+
 | Option | Meaning |
 |---|---|
 | `type` | `line` (default), `scatter`, `bar`, `dot`, `histogram`, `heatmap` |
@@ -278,7 +412,7 @@ the block. The other text inside is the caption.
 | `series` | a column whose values split long-format data into series |
 | `low`, `high` | columns for an interval around each point (always set both) |
 | `title`, `x-label`, `y-label`, `unit` | labels |
-| `y-min`, `y-max` | fix the axis; a y axis that does not start at zero says so |
+| `y-min`, `y-max` | fix the axis, or the color range of a heatmap; a y axis that does not start at zero says so |
 | `x-min`, `x-max` | fix the x axis of a line or scatter chart of numbers. Give every frame of an animation the same range and the scale holds still |
 | `highlight` | series or categories to draw in color while the rest go gray |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
@@ -286,6 +420,7 @@ the block. The other text inside is the caption.
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
 | `height` | `short`, `tall` or `square` |
 | `alt` | a text description; one is written for you if you leave it out |
+| `frame`, `id`, `frame-title` | turn one table into an animated chart (see [An animated chart from one table](#an-animated-chart-from-one-table)) |
 
 A line joins the rows that have values, in the order they appear in the
 file, and an empty or `NA` cell breaks it. A series with no empty cells is
@@ -354,15 +489,86 @@ one slide per frame.
 | `print` | `all` (default) or `final`, which prints only the last frame |
 | `title`, `caption` | text |
 
-With `morph`, chart series, diagram nodes and edges, and keyed math terms
-move to their new places. Readers who ask their system for reduced motion
-get cuts instead of motion. An animation holds at most 60 frames.
+With `morph`, chart marks, diagram nodes and edges, and keyed math terms
+move to their new places. A chart line changes shape point by point, and
+marks that appear or disappear fade. Readers who ask their system for
+reduced motion get cuts instead of motion. An animation holds at most 60
+frames.
+
+#### An animated chart from one table
+
+When every frame is the same chart with different rows, you need only one
+chart and one table. Add `frame=` with the name of the column that says
+which frame each row belongs to. This example is complete:
+
+```markdown
+::: chart {#fig:shops type=scatter x=visits y=sales series=city frame=year id=shop transition=morph duration=1s}
+| year | shop | city   | visits | sales |
+|------|------|--------|--------|-------|
+| 2024 | s1   | Boston | 120    | 14    |
+| 2024 | s2   | Boston | 200    | 30    |
+| 2024 | s3   | Denver | 90     | 22    |
+| 2025 | s1   | Boston | 180    | 25    |
+| 2025 | s2   | Boston | 210    | 41    |
+| 2025 | s3   | Denver | 160    | 28    |
+| 2026 | s1   | Boston | 260    | 38    |
+| 2026 | s3   | Denver | 240    | 35    |
+| 2026 | s4   | Denver | 110    | 12    |
+
+Shop s2 closed in 2026 and s4 opened.
+:::
+```
+
+A CSV file works the same way, with `data="shops.csv"`. The result is an
+ordinary animation with one figure number, one caption and one label. It
+prints, plays and turns into slides like any other, and it takes the same
+`transition`, `duration`, `hold`, `autoplay` and `print` options.
+
+| Option | Meaning |
+|---|---|
+| `frame` | the column that splits the rows into frames. Every row needs a value |
+| `id` | the column that says which point is which, for line and scatter charts |
+| `frame-title` | a column of titles, or a pattern such as `"Day {}"`. Unset, the title is the value in the `frame` column |
+
+Frames with numbers or dates (`2026-03` or `2026-03-31`) play from lowest to
+highest. Any other values play in the order they first appear in the table.
+To play numbers in another order, write them as text, such as `T = 10`.
+
+All frames share their scales, categories, colors and legend, computed from
+the whole table, so nothing but the data moves. A series that is missing
+from a frame keeps its color and its place in the legend. `y-min`, `y-max`,
+`x-min` and `x-max` set the shared range (for a heatmap, `y-min` and `y-max`
+set the range of its colors). If you want frames with different
+scales, write an `animation` block with one chart per frame.
+
+With `transition=morph`, points with the same `id` move from frame to frame,
+whatever order the rows are in. Between frames, a line is matched point by
+point only while its points keep their order along the x axis. An id may appear once per series in a frame.
+In a scatter plot where each id appears once per frame, a point can also
+change series, and it moves and changes color. Without `id`, a line matches
+its points by their x values, and a scatter plot matches them by their order
+within the series. If a series has more rows in one frame than in another,
+that order cannot say which point is which, and you get a warning. Bars, dots, histograms and
+heatmaps match their marks by category and series and do not take an `id`.
+
+On the web page, the Data table under each frame lists that frame's rows,
+with the plotted columns only. The values in the `id` column are not written
+to any output, unless you also plot that column or use it for the frames or
+their titles.
 
 ### Reveal and notes (decks)
 
 `::: reveal` content appears on the next step: an arrow key, space or a
 swipe in the web deck, a click in PowerPoint. `::: notes` holds speaker
 notes, which show in the web deck's notes panel and in PowerPoint's notes.
+
+**Speaker notes travel inside the file.** Anyone you send the web page or
+the PowerPoint file to can read them. Before you share a deck, put
+`notes: false` in its front matter and build again. The notes stay in your
+source and are left out of every output, along with any source that only
+the notes cite. The PDF never holds notes.
+A `::: notes` line in a quote, or indented by four spaces or more, is read
+as slide text, and `amatl check` warns about it.
 
 ### Appendix
 
@@ -420,5 +626,9 @@ error[N112]: block `warning` is never closed
    = end it with a line of exactly 3 colons.
 ```
 
-`amatl check` exits with 1 when there are errors. `amatl build --strict`
-treats warnings as errors too.
+`amatl check` makes every default output in memory and writes none of them,
+so it reports the same problems a build would, including slides that
+overflow and things PowerPoint cannot hold. It exits with 1 when there are
+errors. With `--strict`, `check` and `build` both treat warnings as errors,
+and a document that passes one passes the other. A build with `--to` makes
+only the formats you name, so it can report less.

@@ -9,7 +9,7 @@
     const frames = [...fig.querySelectorAll(":scope > .stage > .frame")];
     const n = frames.length;
     if (n < 2) return null;
-    const dur = Math.max(0, +fig.dataset.duration || 320);
+    const dur = Math.max(0, +(fig.dataset.duration ?? 320));
     const hold = Math.max(400, +fig.dataset.hold || 2400);
     const kind = fig.dataset.transition || "fade";
     fig.style.setProperty("--dur", (still() ? 0 : dur) + "ms");
@@ -19,47 +19,171 @@
     const count = ctl.querySelector(".count");
     let i = 0, timer = 0, playing = false;
 
-    function scaleOf(el) {
-      const svg = el.ownerSVGElement;
-      if (!svg || !svg.viewBox.baseVal || !svg.viewBox.baseVal.width) return 1;
-      return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
-    }
+    /* Morph. Each keyed mark goes from where it is on screen now, which may
+       be halfway through an earlier move, to its place in the next frame.
+       Marks without a partner fade in or out. The corners of chart lines move
+       one by one, so a line changes shape along with the points on it. */
+    let live = [], raf = 0;
 
-    function morph(from, to) {
-      const before = new Map();
-      from.querySelectorAll("[data-key]").forEach(e => { const r = e.getBoundingClientRect(); if (r.width || r.height) before.set(e.dataset.key, r); });
-      return () => {
-        to.querySelectorAll("[data-key]").forEach(e => {
-          const b = e.getBoundingClientRect();
-          if (!b.width && !b.height) return;
-          const a = before.get(e.dataset.key);
-          if (!a) {
-            e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing: "ease-out" });
-            return;
-          }
-          const k = scaleOf(e);
-          const dx = (a.left - b.left) / k, dy = (a.top - b.top) / k;
-          const sx = b.width > 0.5 ? a.width / b.width : 1, sy = b.height > 0.5 ? a.height / b.height : 1;
-          if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) return;
-          e.animate(
-            [{ transformOrigin: "0 0", transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})` },
-             { transformOrigin: "0 0", transform: "none" }],
-            { duration: dur, easing: "cubic-bezier(.2,.7,.2,1)" });
+    const coords = d => { const v = d.match(/-?[\d.]+/g).map(Number), p = []; for (let k = 0; k < v.length; k += 2) p.push([v[k], v[k + 1]]); return p; };
+    const write = (p, z) => "M" + p.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2)).join("L") + z;
+
+    /* Where marks are now: boxes and corners in screen pixels. */
+    function poses(els) {
+      const svgs = new Map(), out = new Map();
+      for (const e of els) {
+        const svg = e.ownerSVGElement;
+        if (svg && !svgs.has(svg)) {
+          const r = svg.getBoundingClientRect();
+          svgs.set(svg, { x: r.left, y: r.top, w: r.width, k: r.width / (svg.viewBox.baseVal.width || r.width || 1) });
+        }
+        const at = svg ? svgs.get(svg) : { k: 1 };
+        const box = e.getBoundingClientRect();
+        if (svg ? !at.w : !box.width && !box.height) continue;
+        const css = getComputedStyle(e);
+        const q = { e, at, box, op: +css.opacity, fill: css.fill, text: e.localName === "text" };
+        if (e.localName === "path" && /^(line|band):/.test(e.dataset.key)) {
+          const run = live.find(l => l.e === e && l.ids);
+          q.d = run ? run.d : e.getAttribute("d");
+          q.ids = run ? run.ids : e.dataset.corners ? e.dataset.corners.split(" ") : null;
+          q.pts = (run ? run.now : coords(q.d)).map(([x, y]) => [x * at.k + at.x, y * at.k + at.y]);
+        }
+        out.set(e, q);
+      }
+      return out;
+    }
+    /* Two charts in one frame can use the same key: count the repeats. */
+    const byKey = m => {
+      const out = new Map();
+      for (const q of m.values()) { let k = q.e.dataset.key, n = 1; while (out.has(k)) k = q.e.dataset.key + "\n" + ++n; out.set(k, q); }
+      return out;
+    };
+
+    /* Give two lines the same number of corners without changing how either
+       looks: put both on one scale and cut each where the other has a corner.
+       Corners that are the same data point share a place on that scale. */
+    function pair(a, b) {
+      const rising = u => u.every((v, k) => !k || v > u[k - 1]);
+      const count = p => p.map((_, k) => k), share = p => p.map((_, k) => k / Math.max(1, p.length - 1));
+      let u = null, v = null;
+      if (a.ids && b.ids) {
+        const where = new Map(a.ids.map((id, k) => [id, k]).filter(x => x[0] !== null));
+        const hit = b.ids.map(id => (where.has(id) ? where.get(id) : -1));
+        const same = hit.map((h, k) => [k, h]).filter(x => x[1] >= 0);
+        if (same.length && rising(same.map(x => x[1]))) {
+          u = count(a.pts);
+          let next = 0;
+          v = hit.map((h, k) => {
+            if (h >= 0) { next++; return h; }
+            const before = same[next - 1], after = same[next];
+            if (!before) return after[1] + k - after[0];
+            if (!after) return before[1] + k - before[0];
+            return before[1] + (after[1] - before[1]) * (k - before[0]) / (after[0] - before[0]);
+          });
+        }
+      }
+      if (!u) {
+        const xs = p => p.map(c => c[0]);
+        if (a.pts.length === b.pts.length) u = v = count(a.pts);
+        else if (rising(xs(a.pts)) && rising(xs(b.pts))) { u = xs(a.pts); v = xs(b.pts); }
+        else { u = share(a.pts); v = share(b.pts); }
+      }
+      const all = [...new Set([...u, ...v])].sort((x, y) => x - y);
+      const cut = (w, p) => {
+        let k = 0;
+        return all.map(t => {
+          while (k < w.length - 1 && w[k + 1] <= t) k++;
+          if (t <= w[0] || k === w.length - 1) return p[k];
+          const f = (t - w[k]) / (w[k + 1] - w[k]);
+          return [p[k][0] + (p[k + 1][0] - p[k][0]) * f, p[k][1] + (p[k + 1][1] - p[k][1]) * f];
         });
       };
+      const names = new Map(v.map((t, k) => [t, b.ids ? b.ids[k] : k]));
+      return { from: cut(u, a.pts), to: cut(v, b.pts), ids: all.map(t => (names.has(t) ? names.get(t) : null)) };
+    }
+
+    function drawLines() {
+      let more = false;
+      for (const l of live) {
+        if (!l.ids) continue;
+        const t = l.run.effect.getComputedTiming().progress;
+        if (t === null) { l.e.setAttribute("d", l.d); l.ids = null; continue; }
+        l.now = l.from.map(([x, y], k) => [x + (l.to[k][0] - x) * t, y + (l.to[k][1] - y) * t]);
+        l.e.setAttribute("d", write(l.now, l.d.endsWith("Z") ? "Z" : ""));
+        more = true;
+      }
+      raf = more ? requestAnimationFrame(drawLines) : 0;
+    }
+    function halt() {
+      cancelAnimationFrame(raf);
+      for (const l of live) { l.run.cancel(); if (l.ids) l.e.setAttribute("d", l.d); }
+      live = [];
+    }
+
+    /* Run one mark from pose `a` (none: fade in) to its resting pose `b`. */
+    function send(a, b, leaving) {
+      const p = {}, q = {}, l = { e: b.e, leaving };
+      const op = a ? a.op : 0, end = leaving ? 0 : b.op;
+      if (op !== end || leaving) { p.opacity = op; q.opacity = end; }
+      if (leaving) p.visibility = q.visibility = "visible";
+      if (a && a.fill !== b.fill) { p.fill = a.fill; q.fill = b.fill; }
+      if (a && a.pts && b.pts) {
+        const local = c => c.map(([x, y]) => [(x - b.at.x) / b.at.k, (y - b.at.y) / b.at.k]);
+        const m = pair(a, b);
+        const from = local(m.from), to = local(m.to);
+        if (from.some(([x, y], k) => Math.abs(x - to[k][0]) > 0.05 || Math.abs(y - to[k][1]) > 0.05)) Object.assign(l, { from, to, now: from, ids: m.ids, d: b.d });
+      } else if (a && b.e.localName === "rect") {
+        // By its own size, so a bar can shrink to nothing.
+        const A = a.box, B = b.box, g = b.e;
+        const own = { x: g.x.baseVal.value, y: g.y.baseVal.value, width: g.width.baseVal.value, height: g.height.baseVal.value };
+        const by = { x: A.left - B.left, y: A.top - B.top, width: A.width - B.width, height: A.height - B.height };
+        for (const n in own) {
+          if (Math.abs(by[n]) < 0.2) continue;
+          const v = own[n] + by[n] / b.at.k;
+          p[n] = (n === "width" || n === "height" ? Math.max(0, v) : v) + "px";
+          q[n] = own[n] + "px";
+        }
+      } else if (a) {
+        const A = a.box, B = b.box;
+        // Letters keep their shape and move by their middle.
+        const sx = b.text || B.width <= 0.5 ? 1 : A.width / B.width, sy = b.text || B.height <= 0.5 ? 1 : A.height / B.height;
+        const dx = (A.left - B.left + (b.text ? (A.width - B.width) / 2 : 0)) / b.at.k, dy = (A.top - B.top) / b.at.k;
+        if (Math.abs(dx) >= 0.2 || Math.abs(dy) >= 0.2 || Math.abs(sx - 1) >= 0.01 || Math.abs(sy - 1) >= 0.01) {
+          p.transformOrigin = q.transformOrigin = "0 0";
+          p.transform = `translate(${dx}px,${dy}px) scale(${sx},${sy})`;
+          q.transform = "none";
+        }
+      }
+      if (!l.ids && !Object.keys(p).length) return;
+      l.run = b.e.animate([p, q], { duration: dur, easing: "cubic-bezier(.2,.7,.2,1)" });
+      live.push(l);
+    }
+
+    function morph(from, to, swap) {
+      const keyed = f => f.querySelectorAll("[data-key]");
+      const was = byKey(poses(live.filter(l => l.leaving && l.run.playState === "running").map(l => l.e)));
+      byKey(poses(keyed(from))).forEach((q, k) => was.set(k, q));
+      halt();
+      swap();
+      const now = byKey(poses(keyed(to)));
+      const gone = [...was].filter(([k]) => !now.has(k)).map(x => x[1]);
+      const rest = poses(gone.map(q => q.e));
+      now.forEach((b, k) => send(was.get(k) || was.get(b.e.dataset.key), b, false));
+      gone.forEach(a => { const b = rest.get(a.e); if (b) send(a, b, true); });
+      drawLines();
     }
 
     function show(j, user) {
       j = Math.max(0, Math.min(n - 1, j));
       const from = frames[i], to = frames[j];
-      const after = j !== i && kind === "morph" && !still() ? morph(from, to) : null;
-      frames.forEach((f, k) => {
+      const swap = () => frames.forEach((f, k) => {
         f.classList.toggle("on", k === j);
         f.classList.toggle("past", k < j);
         f.setAttribute("aria-hidden", k === j ? "false" : "true");
         f.inert = k !== j;
       });
-      if (after) after();
+      if (j !== i && kind === "morph" && !still()) morph(from, to, swap);
+      else if (j !== i || !to.classList.contains("on")) { halt(); swap(); }
       if (kind === "highlight" && j !== i && !still()) {
         const had = new Set([...from.querySelectorAll("[data-key]")].map(e => e.dataset.key));
         to.querySelectorAll("[data-key]").forEach(e => { if (!had.has(e.dataset.key)) { e.classList.remove("hl"); void e.getBoundingClientRect(); e.classList.add("hl"); } });
@@ -147,7 +271,7 @@
     render(false);
   }
   toggle.addEventListener("click", () => mode(!deck.classList.contains("present")));
-  notesBtn.addEventListener("click", () => { notes.classList.toggle("open"); notesBtn.setAttribute("aria-pressed", notes.classList.contains("open")); });
+  notesBtn?.addEventListener("click", () => { notes.classList.toggle("open"); notesBtn.setAttribute("aria-pressed", notes.classList.contains("open")); });
   document.addEventListener("keydown", e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input,textarea,select")) return;
     if (!deck.classList.contains("present")) { if (e.key === "p" || e.key === "P") mode(true); return; }
@@ -156,7 +280,7 @@
     else if (["ArrowLeft", "PageUp", "Backspace"].includes(k)) { go(-1); e.preventDefault(); }
     else if (k === "Home") { s = 0; step = 0; render(false); }
     else if (k === "End") { s = slides.length - 1; step = steps(slides[s]).length; render(false); }
-    else if (k === "n" || k === "N") notesBtn.click();
+    else if (k === "n" || k === "N") notesBtn?.click();
     else if (k === "Escape") mode(false);
     else if (k === "f" || k === "F") { if (!document.fullscreenElement) root.requestFullscreen?.(); else document.exitFullscreen?.(); }
   });

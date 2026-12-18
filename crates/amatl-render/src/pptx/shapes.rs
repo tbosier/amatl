@@ -331,6 +331,10 @@ pub fn linear(n: &Node, base: &Run, out: &mut Vec<Run>) {
         }
         Node::Key { body, .. } | Node::Display(_, body) | Node::Boxed(body) => linear(body, base, out),
         Node::Space(_) => push(out, " ", false),
+        Node::Arrow { .. } | Node::Classed { class: Class::Rel | Class::Bin, .. } => {
+            let m = Math { tex: String::new(), node: n.clone() };
+            push(out, &format!(" {} ", m.plain()), false)
+        }
         other => {
             let m = Math { tex: String::new(), node: other.clone() };
             push(out, &m.plain(), false)
