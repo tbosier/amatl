@@ -211,7 +211,7 @@ Build one with `amatl build examples/paper/paper.md`.
 
 ## Status
 
-Version 0.1. The PDF and web outputs have been checked page by page on
+Version 0.2. The PDF and web outputs have been checked page by page on
 the examples here. The PowerPoint files validate against the Office Open
 XML schemas and open correctly in Keynote and macOS Quick Look, but they
 have not yet been opened in Microsoft PowerPoint, and the Morph transition
