@@ -11,7 +11,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Tests
@@ -23,3 +23,23 @@ jobs:
             ./target/debug/amatl check --strict "$f"
             ./target/debug/amatl build "$f" --strict --out "$RUNNER_TEMP/out/$(basename "$(dirname "$f")")"
           done
+      - name: Every init template passes check and build
+        run: |
+          for kind in explainer paper report notes deck; do
+            dir="$RUNNER_TEMP/init/$kind"
+            ./target/debug/amatl init --kind "$kind" "$dir"
+            for f in "$dir"/*.md; do
+              ./target/debug/amatl check --strict "$f"
+              ./target/debug/amatl build "$f" --strict
+            done
+          done
+
+  install-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: install.sh parses in POSIX sh and passes shellcheck
+        run: |
+          sh -n install.sh
+          dash -n install.sh
+          shellcheck --shell=sh install.sh tools/release/package.sh
