@@ -374,6 +374,7 @@ pub fn sanitize_svg(text: &str) -> Result<(String, f64, f64), String> {
     let mut out = String::new();
     let mut count = 0usize;
     write_el(root, &mut out, &mut count, 0)?;
+    drawn(&out)?;
     let num = |k: &str| root.attribute(k).and_then(|v| v.trim_end_matches("px").trim().parse::<f64>().ok());
     let vb: Option<Vec<f64>> =
         root.attribute("viewBox").map(|v| v.split([' ', ',']).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect());
@@ -383,6 +384,49 @@ pub fn sanitize_svg(text: &str) -> Result<(String, f64, f64), String> {
         _ => return Err("the SVG has no width, height or viewBox".into()),
     };
     Ok((out, w, h))
+}
+
+/// How many elements the cleaned SVG draws once every `<use>` is replaced by
+/// a copy of what it points at. An error past the same limit as the file's
+/// own elements, and for a `<use>` that reaches itself.
+fn drawn(svg: &str) -> Result<usize, String> {
+    const LIMIT: usize = 200_000;
+    let doc = roxmltree::Document::parse(svg).map_err(|e| format!("not valid SVG: {e}"))?;
+    let ids: std::collections::HashMap<&str, roxmltree::Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
+    fn size<'a>(
+        n: roxmltree::Node<'a, 'a>,
+        ids: &std::collections::HashMap<&str, roxmltree::Node<'a, 'a>>,
+        memo: &mut std::collections::HashMap<roxmltree::NodeId, usize>,
+        open: &mut Vec<roxmltree::NodeId>,
+    ) -> Result<usize, String> {
+        if let Some(k) = memo.get(&n.id()) {
+            return Ok(*k);
+        }
+        if open.contains(&n.id()) {
+            return Err("a <use> in the SVG refers to itself".into());
+        }
+        if open.len() > 256 {
+            return Err("SVG too complex: <use> copies nest too deep".into());
+        }
+        open.push(n.id());
+        let mut k = 1usize;
+        for c in n.children().filter(|c| c.is_element()) {
+            k = k.saturating_add(size(c, ids, memo, open)?);
+        }
+        if n.tag_name().name() == "use" {
+            let target = n.attribute("href").and_then(|h| h.strip_prefix('#')).and_then(|id| ids.get(id));
+            if let Some(t) = target {
+                k = k.saturating_add(size(*t, ids, memo, open)?);
+            }
+        }
+        open.pop();
+        if k > LIMIT {
+            return Err(format!("SVG too complex: its <use> copies draw more than {LIMIT} elements"));
+        }
+        memo.insert(n.id(), k);
+        Ok(k)
+    }
+    size(doc.root_element(), &ids, &mut Default::default(), &mut vec![])
 }
 
 fn write_el(n: roxmltree::Node, out: &mut String, count: &mut usize, depth: usize) -> Result<(), String> {
@@ -517,6 +561,22 @@ mod tests {
         assert!(s.contains("href=\"#ok\"") && s.contains("url(#g)"), "{s}");
         // The rectangle inside the link survives without the link.
         assert!(s.contains("<rect width=\"5\" height=\"5\">"), "{s}");
+    }
+
+    /// Each `<use>` draws a copy, so copies of copies grow without bound
+    /// from a small file. The copies are counted.
+    #[test]
+    fn use_fan_out_is_counted() {
+        let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><defs><rect id=\"l0\" width=\"1\" height=\"1\"/>");
+        for k in 1..10 {
+            svg += &format!("<g id=\"l{k}\">{}</g>", format!("<use href=\"#l{}\"/>", k - 1).repeat(10));
+        }
+        svg += "</defs><use href=\"#l9\"/></svg>";
+        assert!(sanitize_svg(&svg).unwrap_err().contains("copies"));
+        let looped = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g></svg>";
+        assert!(sanitize_svg(looped).unwrap_err().contains("itself"));
+        let fine = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><defs><circle id=\"c\" r=\"1\"/></defs><use href=\"#c\"/><use href=\"#c\" x=\"2\"/><use href=\"#gone\"/></svg>";
+        assert!(sanitize_svg(fine).is_ok());
     }
 
     #[test]

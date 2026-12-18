@@ -391,7 +391,8 @@ Stores by region, 2026.
 
 The text inside is the caption. `src` may be PNG, JPEG or SVG.
 SVG files are cleaned before use: scripts, event handlers and outside links
-are removed. PNG and JPEG files lose the text, dates, comments and camera
+are removed. An SVG that draws more than 200,000 shapes, counting each
+copy a `<use>` makes, or whose `<use>` refers to itself, is refused (N130). PNG and JPEG files lose the text, dates, comments and camera
 and place data (EXIF, XMP, IPTC) they carry, in every output; the color
 profile and the way a photo is turned stay. Paths follow the rules in
 [Files](#files).
