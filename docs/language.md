@@ -402,8 +402,9 @@ the block. The other text inside is the caption.
 The web page prints the plotted numbers in a "Data" table under the chart.
 Only the columns the chart plots go into it, or into any other output. If
 you leave out `x`, the chart takes the first column, and if you leave out
-`y`, it takes the columns after that. Name them when a file holds something
-private.
+`y`, it takes the columns after x, never one before it. With `series` or
+`low` and `high` it takes only the first of them. Name both when a file
+holds something private.
 
 | Option | Meaning |
 |---|---|

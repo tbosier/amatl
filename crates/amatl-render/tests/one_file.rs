@@ -254,6 +254,23 @@ fn outputs_hold_only_plotted_columns() {
 }
 
 #[test]
+fn a_column_before_x_is_never_plotted_by_default() {
+    // An omitted y takes the columns after x, as documented, never one before it.
+    let rows = &["client_id,year,sales,group,t", "781239,2025,12,A,1", "781240,2026,15,A,1", "781241,2025,14,A,2", "781242,2026,16,A,2"];
+    let d = clean(&deck("type=line x=year series=group frame=t", rows));
+    let all = amatl_render::html::render(&d) + &slides(&d).concat();
+    for hidden in ["client_id", "781239", "781242"] {
+        assert!(!all.contains(hidden), "{hidden}");
+    }
+    assert!(all.contains("sales"));
+    let d = clean(&deck("type=bar x=k", &["secret,k,v", "90210,a,1", "80085,b,2"]));
+    let all = amatl_render::html::render(&d) + &slides(&d).concat();
+    assert!(!all.contains("90210") && !all.contains("secret"), "{all}");
+    // With nothing after x there is nothing to plot, so it is an error.
+    assert!(error(&chart("type=bar x=k", &["v,k", "1,a", "2,b"])).message.contains("set y="));
+}
+
+#[test]
 fn powerpoint_slides_name_the_same_point_the_same_way() {
     let mut rows = DOTS.to_vec();
     rows[1..].reverse();

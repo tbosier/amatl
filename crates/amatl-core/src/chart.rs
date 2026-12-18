@@ -227,14 +227,17 @@ pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Resu
         spec.x = grid.cols.iter().find(|c| !spec.aside.contains(c)).ok_or("no column is left for the x axis; set x=column")?.clone();
     }
     if spec.y.is_empty() {
+        // Only the columns after x, as documented: a column before it (often an
+        // identifier) is never published unless y names it.
         let skip = [Some(&spec.x), spec.series.as_ref(), spec.low.as_ref(), spec.high.as_ref()];
-        spec.y = grid.cols.iter().filter(|c| !skip.contains(&Some(c)) && !spec.aside.contains(c)).cloned().collect();
+        let after = grid.cols.iter().position(|c| *c == spec.x).map_or(0, |i| i + 1);
+        spec.y = grid.cols[after..].iter().filter(|c| !skip.contains(&Some(c)) && !spec.aside.contains(c)).cloned().collect();
         if spec.series.is_some() || spec.low.is_some() || matches!(spec.ty, ChartType::Heatmap | ChartType::Histogram) {
             spec.y.truncate(1);
         }
     }
     if spec.y.is_empty() {
-        return Err("no column to plot; set y=column".into());
+        return Err(format!("no column after `{}` to plot; set y=column (a column before x is plotted only when y names it)", spec.x));
     }
     if let Some((_, y)) = spec.y.iter().enumerate().find(|(i, y)| spec.y[..*i].contains(y)) {
         return Err(format!("y names the column `{y}` twice"));
