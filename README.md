@@ -67,17 +67,96 @@ keeps the numbers in the text traceable to the scripts that made them.
 
 ## Install
 
-Amatl is one binary with its fonts and its PDF engine inside. Until there
-are prebuilt releases, build it with a recent stable Rust:
+Amatl is one program with its fonts and its PDF engine inside. It needs
+nothing else.
+
+On macOS or Linux, run:
 
 ```sh
-cargo install --locked --git https://github.com/tbosier/amatl amatl
+curl -fsSL https://github.com/tbosier/amatl/releases/latest/download/install.sh | sh
 ```
+
+The script downloads the build for your computer from the
+[latest release](https://github.com/tbosier/amatl/releases/latest), checks
+its SHA-256 checksum, and puts `amatl` in `~/.local/bin`. It does not use
+`sudo` and does not edit your shell profile. If `~/.local/bin` is not on
+your `PATH`, it prints the line to add. To install somewhere else, set
+`AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.0`.
+
+To install by hand, download the archive for your system from the
+[releases page](https://github.com/tbosier/amatl/releases), with
+`SHA256SUMS`:
+
+| System | Archive |
+|---|---|
+| macOS, Apple silicon | `amatl-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `amatl-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64 | `amatl-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `amatl-aarch64-unknown-linux-musl.tar.gz` |
+| Windows, x86-64 | `amatl-x86_64-pc-windows-msvc.zip` |
+
+The Linux builds are static, so they run on any distribution. On macOS
+(on Linux, `sha256sum` takes the same options as `shasum -a 256`):
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar -xzf amatl-aarch64-apple-darwin.tar.gz
+mkdir -p ~/.local/bin
+mv amatl-aarch64-apple-darwin/amatl ~/.local/bin/
+```
+
+On macOS, a file downloaded in a web browser is quarantined, and the system
+refuses to run a program that is not from the App Store or an identified
+developer. Download with `curl` as above, or clear the flag once with
+`xattr -d com.apple.quarantine ~/.local/bin/amatl`.
+
+On Windows, in PowerShell:
+
+```powershell
+$v = "v0.2.0"
+$base = "https://github.com/tbosier/amatl/releases/download/$v"
+Invoke-WebRequest "$base/amatl-x86_64-pc-windows-msvc.zip" -OutFile amatl.zip
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+(Get-FileHash amatl.zip -Algorithm SHA256).Hash.ToLower()
+Select-String "amatl-x86_64-pc-windows-msvc.zip" SHA256SUMS
+```
+
+The two hashes must match. Then unzip it into a folder of your choice and
+add that folder to your `PATH`:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\amatl"
+Expand-Archive amatl.zip -DestinationPath $env:TEMP\amatl -Force
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item $env:TEMP\amatl\amatl-x86_64-pc-windows-msvc\amatl.exe $dir
+[Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path', 'User'));$dir", "User")
+```
+
+Open a new terminal for the `PATH` change to apply.
+
+With a recent stable Rust, you can build it yourself instead:
+
+```sh
+cargo install --locked --git https://github.com/tbosier/amatl --tag v0.2.0 amatl
+```
+
+`amatl --version` prints the version you have.
 
 ## Start
 
 ```sh
-amatl init --kind paper my-paper     # or report, notes, deck
+amatl init --kind explainer my-first   # a short web page with two animations
+amatl build my-first/explainer.md --open
+```
+
+`--open` builds the PDF and the web page and opens the page in your
+browser, where the chart and the equation step through their frames. Edit
+the numbers in the tables in `explainer.md` and build again.
+
+The other starters are `paper`, `report`, `notes` and `deck`:
+
+```sh
+amatl init --kind paper my-paper     # or report, notes, deck, explainer
 cd my-paper
 amatl preview paper.md               # live preview at http://127.0.0.1:4317/
 amatl check paper.md                 # report problems, write nothing
