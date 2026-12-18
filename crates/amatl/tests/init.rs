@@ -67,6 +67,10 @@ fn explainer_has_an_animated_chart_and_an_animated_equation() {
     let figs: Vec<&str> = html.split("<figure class=\"anim\"").skip(1).collect();
     assert_eq!(figs.len(), 2);
     assert!(figs.iter().all(|f| f.contains("data-transition=\"morph\"")));
+    // Three frames of the chart and four of the equation, both playing on their own.
+    let frames = |f: &str| f.matches("class=\"frame").count();
+    assert_eq!((frames(figs[0]), frames(figs[1])), (3, 4));
+    assert!(figs.iter().all(|f| f.contains("data-autoplay=\"true\"")));
     assert!(figs[0].contains("data-autoplay=\"true\"") && figs[0].contains("<svg"));
     assert!(figs[1].contains("<math") && figs[1].contains("data-key="));
     std::fs::remove_dir_all(root).unwrap();
@@ -79,6 +83,20 @@ fn init_will_not_overwrite() {
     let o = amatl().args(["init", "--kind", "explainer"]).arg(doc.parent().unwrap()).output().unwrap();
     assert!(!o.status.success());
     assert_eq!(std::fs::read_to_string(&doc).unwrap(), "mine");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn init_will_not_write_through_a_dangling_link() {
+    let root = scratch("link");
+    let dir = root.join("doc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = root.join("outside.md");
+    std::os::unix::fs::symlink(&outside, dir.join("explainer.md")).unwrap();
+    let o = amatl().args(["init", "--kind", "explainer"]).arg(&dir).output().unwrap();
+    assert!(!o.status.success());
+    assert!(!outside.exists(), "init wrote through the link");
     std::fs::remove_dir_all(root).unwrap();
 }
 

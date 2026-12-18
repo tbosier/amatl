@@ -42,8 +42,36 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  build:
+  # The same checks as CI, so a release cannot go out while they fail.
+  test:
     needs: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Tests
+        run: cargo test --locked --workspace
+      - name: Every example passes check and build
+        run: |
+          cargo build --locked -p amatl
+          for f in examples/*/*.md; do
+            ./target/debug/amatl check --strict "$f"
+            ./target/debug/amatl build "$f" --strict --out "$RUNNER_TEMP/out/$(basename "$(dirname "$f")")"
+          done
+      - name: Installer
+        run: |
+          shellcheck --shell=sh install.sh tools/release/package.sh tools/release/test-install.sh
+          sh tools/release/test-install.sh
+
+  build:
+    needs: [version, test]
     permissions:
       contents: read
     strategy:
@@ -122,7 +150,7 @@ jobs:
               vtool -show-build "$bin" | grep -E 'minos +11\.0'
               ;;
             *windows*)
-              # Only system DLLs; no vcruntime.
+              # The Visual C++ runtime must be linked in, not needed as a DLL.
               for d in "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe; do dumpbin=$d; done
               test -x "$dumpbin"
               "$dumpbin" -nologo -dependents "$bin.exe" | tee deps.txt
@@ -152,9 +180,15 @@ jobs:
           done
           grep -q 'class="anim"' explainer/out/explainer.html
 
-      - name: Run on a system with no C library
+      - name: Run in an empty container, with no C library or shell
         if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: docker run --rm -v "$PWD/target/$TARGET/release:/x:ro" busybox:stable /x/amatl --version
+        run: |
+          mkdir "$RUNNER_TEMP/img"
+          cp "target/$TARGET/release/amatl" "$RUNNER_TEMP/img/"
+          printf 'FROM scratch\nCOPY amatl /amatl\nENTRYPOINT ["/amatl"]\n' |
+            docker build -t amatl-static -f - "$RUNNER_TEMP/img"
+          docker run --rm amatl-static --version
+          docker run --rm amatl-static doctor
 
       - name: Test install.sh against this build
         if: "!contains(matrix.target, 'windows')"
@@ -173,7 +207,7 @@ jobs:
           retention-days: 7
 
   release:
-    needs: [version, build]
+    needs: [version, test, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

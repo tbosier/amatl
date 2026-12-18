@@ -364,13 +364,21 @@ fn init(dir: &Path, kind: Starter) -> Result<ExitCode, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     for &(n, b) in files {
         let p = dir.join(n);
-        if p.exists() {
+        // symlink_metadata, so a link that points nowhere also counts.
+        if std::fs::symlink_metadata(&p).is_ok() {
             return Err(format!("{} already exists; nothing was changed", p.display()));
         }
         let _ = b;
     }
     for &(n, b) in files {
-        std::fs::write(dir.join(n), b).map_err(|e| format!("cannot write {n}: {e}"))?;
+        // create_new never follows a link or replaces a file made since the check.
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(n))
+            .and_then(|mut f| f.write_all(b.as_bytes()))
+            .map_err(|e| format!("cannot write {n}: {e}"))?;
     }
     let shown = shell_word(&dir.join(file).to_string_lossy());
     let names: Vec<&str> = files.iter().map(|f| f.0).collect();
@@ -381,7 +389,7 @@ fn init(dir: &Path, kind: Starter) -> Result<ExitCode, String> {
     };
     eprintln!("created {list} in {}", dir.display());
     eprintln!("next: amatl build {shown} --open");
-    eprintln!("then: amatl preview {shown} to see changes as you save");
+    eprintln!("to see changes as you save: amatl preview {shown}");
     Ok(ExitCode::SUCCESS)
 }
 

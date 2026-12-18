@@ -17,7 +17,9 @@ name=amatl-$target
 mkdir -p "$out"
 out=$(CDPATH='' cd -- "$out" && pwd)
 stage=$out/$name
-[ ! -e "$stage" ] || { echo "$stage already exists" >&2; exit 1; }
+for f in "$stage" "$stage.tar.gz" "$stage.zip"; do
+  [ ! -e "$f" ] || { echo "$f already exists" >&2; exit 1; }
+done
 mkdir -p "$stage/licenses/fonts"
 
 case "$target" in

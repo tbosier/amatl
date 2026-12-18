@@ -77,8 +77,10 @@ curl -fsSL https://github.com/tbosier/amatl/releases/latest/download/install.sh 
 ```
 
 The script downloads the build for your computer from the
-[latest release](https://github.com/tbosier/amatl/releases/latest), checks
-its SHA-256 checksum, and puts `amatl` in `~/.local/bin`. It does not use
+[latest release](https://github.com/tbosier/amatl/releases/latest) over
+HTTPS, checks it against the release's SHA-256 checksums, and puts `amatl`
+in `~/.local/bin`. The checksum catches a broken or cut-off download; it
+comes from the same release, so it cannot vouch for the release itself. It does not use
 `sudo` and does not edit your shell profile. If `~/.local/bin` is not on
 your `PATH`, it prints the line to add. To install somewhere else, set
 `AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.0`.
@@ -95,20 +97,25 @@ To install by hand, download the archive for your system from the
 | Linux, ARM64 | `amatl-aarch64-unknown-linux-musl.tar.gz` |
 | Windows, x86-64 | `amatl-x86_64-pc-windows-msvc.zip` |
 
-The Linux builds are static, so they run on any distribution. On macOS
-(on Linux, `sha256sum` takes the same options as `shasum -a 256`):
+The Linux builds are static: they do not use the system's C library, so
+they do not depend on which distribution you run. On macOS, with the Apple
+silicon archive (on Linux, use `sha256sum -c` in place of
+`shasum -a 256 -c`, and the archive name for your system):
 
 ```sh
-shasum -a 256 -c SHA256SUMS --ignore-missing
-tar -xzf amatl-aarch64-apple-darwin.tar.gz
-mkdir -p ~/.local/bin
-mv amatl-aarch64-apple-darwin/amatl ~/.local/bin/
+f=amatl-aarch64-apple-darwin
+grep " $f.tar.gz\$" SHA256SUMS | shasum -a 256 -c &&
+  tar -xzf $f.tar.gz &&
+  mkdir -p ~/.local/bin &&
+  mv $f/amatl ~/.local/bin/
 ```
+
+The `&&` stops the install if the checksum does not match.
 
 On macOS, a file downloaded in a web browser is quarantined, and the system
 refuses to run a program that is not from the App Store or an identified
-developer. Download with `curl` as above, or clear the flag once with
-`xattr -d com.apple.quarantine ~/.local/bin/amatl`.
+developer. `curl -LO` does not set the flag, so download with it, or
+clear the flag once with `xattr -d com.apple.quarantine ~/.local/bin/amatl`.
 
 On Windows, in PowerShell:
 
@@ -149,8 +156,10 @@ amatl init --kind explainer my-first   # a short web page with two animations
 amatl build my-first/explainer.md --open
 ```
 
-`--open` builds the PDF and the web page and opens the page in your
-browser, where the chart and the equation step through their frames. Edit
+`--open` builds the PDF and the web page, then hands the page to your
+system's opener (`open` on macOS, `xdg-open` on Linux, Explorer on
+Windows), which shows it in your default browser. The chart and the
+equation play through their frames when they come into view. Edit
 the numbers in the tables in `explainer.md` and build again.
 
 The other starters are `paper`, `report`, `notes` and `deck`:

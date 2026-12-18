@@ -60,7 +60,7 @@ Write $P$ for the deposit and $r$ for the yearly rate. One year multiplies the
 balance by $1 + r$, and so does the next. [@fig:rule] follows three years and
 then any number of them.
 
-::::: animation {#fig:rule transition=morph duration=600ms hold=2s title="From one year to many"}
+::::: animation {#fig:rule transition=morph duration=600ms hold=2s autoplay=true title="From one year to many"}
 :::: frame {title="After one year"}
 $$
 \key{balance}{B_1} = \key{deposit}{P} \key{first}{(1 + r)}
