@@ -340,7 +340,9 @@ does not take is an error that lists the ones it does.
 
 Older documents doubled every backslash in quotes, as in `$\\alpha$`. In a
 title or caption that is now a row break followed by the word, so
-`amatl check` warns when `\\` comes right before a letter or `%`.
+`amatl check` warns (N127) when `\\` comes right before a letter, `%`, a
+spacing command such as `\\!` or `\\,`, or one of `{`, `}` and `|`. Write
+`\!`, `\,` and `\{` with one backslash.
 
 The `title` of a theorem or a callout and every `caption` may hold math and
 emphasis. Other text options, such as a chart's `title` and `y-label`, are

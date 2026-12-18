@@ -994,7 +994,10 @@ impl<'a> Parser<'a> {
         // Now it is a TeX row break, so say so where it cannot be one.
         let b = a.md.as_bytes();
         for k in 0..b.len().saturating_sub(2) {
-            if b[k] == b'\\' && b[k + 1] == b'\\' && (b[k + 2].is_ascii_alphabetic() || b[k + 2] == b'%') && (k == 0 || b[k - 1] != b'\\') {
+            // A letter, `%`, a spacing command such as `\!` or `\,`, or an
+            // escaped brace or bar: each read differently before.
+            let was_command = b[k + 2].is_ascii_alphabetic() || b"%!,;:>{}|".contains(&b[k + 2]);
+            if b[k] == b'\\' && b[k + 1] == b'\\' && was_command && (k == 0 || b[k - 1] != b'\\') {
                 let end = k + 2 + b[k + 2..].iter().take_while(|c| c.is_ascii_alphabetic()).count().max(1);
                 self.diags.push(
                     Diagnostic::warning("N127", format!("`{}` is a TeX row break and then `{}`", &a.md[k..end], &a.md[k + 2..end]))

@@ -342,4 +342,15 @@ fn doubled_backslashes_from_before_are_called_out() {
     let t = "::: theorem {title=\"Rate $5\\\\% + x_{\\\\alpha}$\"}\nT\n:::\n\n::: note {title=\"$\\inferrule{A \\\\ B}{C}$\"}\nN\n:::\n";
     let (_, diags) = compile(t, &[]);
     assert_eq!(pointed(t, &diags).into_iter().filter(|d| d.0 == "N127").collect::<Vec<_>>(), [("N127", "\\\\%"), ("N127", "\\\\alpha")], "{diags:?}");
+    // A doubled spacing command or escaped symbol changed meaning too.
+    for sym in ["!", ",", ";", ":", ">", "|"] {
+        let t = format!("::: theorem {{title=\"Cost $x\\\\{sym}y$\"}}\nT\n:::\n");
+        let (_, diags) = compile(&t, &[]);
+        assert_eq!(pointed(&t, &diags), [("N127", format!("\\\\{sym}").as_str())], "{t}: {diags:?}");
+    }
+    let t = "::: note {title=\"$\\\\{x\\\\}$\"}\nN\n:::\n";
+    let (_, diags) = compile(t, &[]);
+    assert_eq!(pointed(t, &diags).into_iter().filter(|d| d.0 == "N127").collect::<Vec<_>>(), [("N127", "\\\\{"), ("N127", "\\\\}")], "{diags:?}");
+    // A row break before a space or a length is the new meaning, and quiet.
+    clean("::: note {title=\"$\\begin{aligned} a \\\\ b \\\\[2pt] c\\end{aligned}$\"}\nN\n:::\n", &[]);
 }
