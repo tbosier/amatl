@@ -457,7 +457,9 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            if self.deck && depth == 0 && trimmed == "---" && prev_blank {
+            // At the margin it starts a slide even right after text, where
+            // Markdown would make the text a heading.
+            if self.deck && depth == 0 && trimmed == "---" && (prev_blank || line.trim_end() == "---") {
                 flush(&mut out, md_start, pos);
                 out.push(Raw::Break(pos..pos + line.trim_end().len()));
                 pos = end;
@@ -2237,6 +2239,20 @@ mod tests {
             BlockKind::Theorem { body, .. } => assert!(body.iter().any(|b| matches!(&b.kind, BlockKind::Code { text, .. } if text.contains(":::")))),
             k => panic!("{k:?}"),
         }
+    }
+
+    /// A line of `---` in a deck starts a slide even right after text,
+    /// where Markdown would make the text a heading.
+    #[test]
+    fn a_rule_right_after_text_starts_a_slide() {
+        let (d, diags) = doc("---\nkind: deck\n---\n\n# First\n\nVisible\n---\n# Second\n\nSecond body\n");
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(d.slides.len(), 2, "{:?}", d.slides);
+        assert_eq!(d.slides[1].title, vec![Inline::Text("Second".into())]);
+        assert!(matches!(&d.slides[0].blocks[..], [Block { kind: BlockKind::Para(_), .. }]), "{:?}", d.slides[0].blocks);
+        // Indented under a list item it is still the item's own.
+        let (d, _) = doc("---\nkind: deck\n---\n\n# First\n\n- a\n  ---\n");
+        assert_eq!(d.slides.len(), 1);
     }
 
     #[test]

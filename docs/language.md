@@ -606,8 +606,10 @@ in the PDF and does nothing elsewhere.
 
 ## Decks
 
-In a deck, a line of `---` starts a new slide. The first `#` heading on a
-slide is its title. Choose a layout on that heading:
+In a deck, a line of `---` starts a new slide, even right after a line of
+text (where Markdown would make that text a heading). Outside a block, it
+is never a rule or a heading underline. The first `#` heading on a slide is
+its title. Choose a layout on that heading:
 
 ```markdown
 # Next steps {layout=section}
