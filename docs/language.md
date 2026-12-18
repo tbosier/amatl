@@ -701,3 +701,20 @@ overflow and things PowerPoint cannot hold. It exits with 1 when there are
 errors. With `--strict`, `check` and `build` both treat warnings as errors,
 and a document that passes one passes the other. A build with `--to` makes
 only the formats you name, so it can report less.
+
+These codes are refusals and warnings that are easy to meet when you move
+an older document over. Each one is described with the feature it belongs
+to.
+
+| Code | Means |
+|---|---|
+| N113 | blocks, lists, quotes and emphasis nest more than 24 deep |
+| N116 | an option a block does not take, a column's options included |
+| N127 | a doubled backslash in quotes, such as `\\alpha` or `\\!` |
+| N146 | a number too large for an axis |
+| N155 | a bad `duration`, `hold`, `print` or `autoplay` |
+| N157 | a link to a label in a frame that `print=final` leaves out |
+| N164 | a link target that is removed, such as `javascript:` or `\\host` |
+| N165 | a path that names a hidden file or folder |
+| N166 | a document in your home folder or above it, which reads no files |
+| N303 | a diagram label that stays on another arrow |
