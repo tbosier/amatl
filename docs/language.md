@@ -527,6 +527,12 @@ marks that appear or disappear fade. Readers who ask their system for
 reduced motion get cuts instead of motion. An animation holds at most 60
 frames.
 
+A link to a label inside a frame opens the web page at that frame. With
+`print=final`, the earlier frames are not in the PDF, so a link to a label
+in one of them goes to the animation, which shows its last frame. `amatl
+check` warns about such a link with N157; move the label to the last frame
+or use `print=all`.
+
 #### An animated chart from one table
 
 When every frame is the same chart with different rows, you need only one

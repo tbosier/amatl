@@ -346,6 +346,19 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     let has_bib = doc.meta.bibliography.is_some();
     let labels = doc.labels.clone();
     let label_names: Vec<String> = labels.keys().cloned().collect();
+    // Labels in the frames that `print=final` leaves out of the PDF.
+    let mut unprinted: Vec<String> = vec![];
+    let mut find = |b: &Block| {
+        if let BlockKind::Animation { frames, print: PrintPolicy::Final, .. } = &b.kind {
+            for f in &frames[..frames.len().saturating_sub(1)] {
+                walk(&f.blocks, &mut |x| unprinted.extend(x.id.clone()));
+            }
+        }
+    };
+    walk(&doc.blocks, &mut find);
+    for s in &doc.slides {
+        walk(&s.blocks, &mut find);
+    }
     let keys: Vec<String> = lib.as_ref().map(|l| l.iter().map(|e| e.key().to_string()).collect()).unwrap_or_default();
     for (k, span) in &doc.bare_at {
         if keys.contains(k) {
@@ -389,6 +402,13 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
                     let Piece::Ref(target, after) = p else { continue };
                     if k > 0 {
                         out.push(Inline::Text(if k + 1 == pieces.len() { " and ".into() } else { ", ".into() }));
+                    }
+                    if unprinted.contains(target) {
+                        diags.push(
+                            Diagnostic::warning("N157", format!("`{target}` is in a frame that print=final leaves out of the PDF"))
+                                .at(span.clone())
+                                .help("in the PDF this link goes to the animation's last frame; move the label there, or use print=all"),
+                        );
                     }
                     match labels.get(target) {
                         Some(l) if !l.number.is_empty() => out.push(Inline::Ref { target: target.clone(), text: l.kind.refer(&l.number) }),

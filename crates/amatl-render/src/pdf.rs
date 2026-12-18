@@ -341,9 +341,39 @@ pub(crate) fn source(doc: &Document) -> (String, Vec<(String, Vec<u8>)>, usize, 
     for b in &doc.bibliography {
         add(&format!("ref-{}", b.key), &mut t.labels);
     }
+    // A label in a frame that `print=final` leaves out has no place on paper:
+    // links to it go to the animation, which prints its last frame.
+    let mut hidden = vec![];
+    let mut find = |b: &Block| {
+        if let BlockKind::Animation { frames, print: PrintPolicy::Final, .. } = &b.kind {
+            for f in &frames[..frames.len().saturating_sub(1)] {
+                walk(&f.blocks, &mut |x| hidden.extend(x.id.clone().map(|i| (i, anim_key(b)))));
+            }
+        }
+    };
+    walk(&doc.blocks, &mut find);
+    for s in &doc.slides {
+        walk(&s.blocks, &mut find);
+    }
+    for (id, key) in hidden {
+        let Some(&n) = t.labels.get(&id) else { continue };
+        match t.labels.get(&key) {
+            Some(&k) => {
+                t.labels.insert(id, k);
+            }
+            None => {
+                t.labels.insert(key, n);
+            }
+        }
+    }
     t.icons();
     let (src, slides) = if deck { (t.deck_src(), doc.slides.len()) } else { (t.article_src(), 0) };
     (src, t.files, slides, t.warnings)
+}
+
+/// The label that stands for the frames an animation does not print.
+fn anim_key(b: &Block) -> String {
+    format!("\u{0}anim{}", b.span.start)
 }
 
 impl T<'_> {
@@ -744,6 +774,9 @@ impl T<'_> {
             }
             BlockKind::Animation { frames, caption, number, print, .. } => {
                 self.anchor(b, o);
+                if let Some(l) = self.label(&anim_key(b)) {
+                    let _ = writeln!(o, "#metadata(none) {l}");
+                }
                 let n = frames.len();
                 let shown: Vec<(usize, &Frame)> = match print {
                     PrintPolicy::Final => vec![(n - 1, &frames[n - 1])],

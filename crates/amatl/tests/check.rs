@@ -146,3 +146,19 @@ fn deep_nesting_is_a_diagnostic() {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+#[test]
+fn a_link_into_a_frame_that_is_not_printed_warns_and_builds() {
+    let text = ":::: animation {print=final}\n::: frame\n$$ x=1 $$ {#eq:early}\n:::\n::: frame\n$$ y=2 $$ {#eq:late}\n:::\n::::\n\nSee [@eq:early] and [link](#eq:early).\n";
+    let d = folder("unprinted", text);
+    let check = amatl(&["check", "doc.md"], &d);
+    let p = problems(&check);
+    assert_eq!(check.status.code(), Some(0), "{p}");
+    assert!(p.contains("warning[N157]") && p.contains("doc.md:10:5"), "{p}");
+    let build = amatl(&["build", "doc.md", "--out", "o"], &d);
+    assert_eq!(build.status.code(), Some(0), "{}", problems(&build));
+    assert!(d.join("o/doc.pdf").exists());
+    let strict = amatl(&["check", "doc.md", "--strict"], &d);
+    assert_eq!(strict.status.code(), Some(1));
+    std::fs::remove_dir_all(&d).unwrap();
+}
