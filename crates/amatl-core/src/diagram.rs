@@ -10,7 +10,7 @@
 //! It is data, not code: there are no loops, variables or expressions.
 
 use crate::fonts::{width, wrap, Font};
-use crate::scene::{Anchor, Paint, Scene, Seg, Shape};
+use crate::scene::{key_part, Anchor, Paint, Scene, Seg, Shape};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -393,7 +393,7 @@ impl DiagramSpec {
         let mut detours = 0usize;
         for (k, e) in self.edges.iter().enumerate() {
             let (a, b) = (&boxes[e.from], &boxes[e.to]);
-            let key = format!("edge:{}>{}", self.nodes[e.from].label, self.nodes[e.to].label);
+            let key = format!("edge:{}>{}", key_part(&self.nodes[e.from].label), key_part(&self.nodes[e.to].label));
             let (path, mid) = if e.from == e.to {
                 let (x, y) = (a.x + a.w, a.y + a.h / 2.0);
                 let r = size * 1.4;
@@ -515,7 +515,7 @@ impl DiagramSpec {
         }
         for (v, b) in boxes.iter().enumerate() {
             let hot = self.highlight.contains(&self.nodes[v].label) || self.highlight.contains(&self.nodes[v].id);
-            let key = format!("node:{}", self.nodes[v].label);
+            let key = format!("node:{}", key_part(&self.nodes[v].label));
             let g = v + 1;
             s.push(Shape::Rect { x: b.x, y: b.y, w: b.w, h: b.h, r: size * 0.25 })
                 .fill(if hot { Paint::Fill } else { Paint::Paper })

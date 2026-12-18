@@ -982,10 +982,10 @@ impl Chart {
                         };
                         s.push(Shape::Rect { x, y: y1, w: bw, h: (y2 - y1 - gap_px).max(0.0), r: 0.0 })
                             .fill(paint)
-                            .key(format!("bar:{}:{cat}", se.name))
+                            .key(format!("bar:{}:{}", part(&se.name), part(cat)))
                             .tip(tip(se, p));
                         if p.lo < p.hi {
-                            whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4), &format!("{}:{cat}", se.name));
+                            whisker(s, x + bw / 2.0, sy(p.lo), sy(p.hi), (bw * 0.25).min(size * 0.4), &format!("{}:{}", part(&se.name), part(cat)));
                         } else if !spec.stack
                             && spec.values.unwrap_or(!multi && self.cats.len() <= 8 && spec.ty == ChartType::Bar)
                         {
@@ -993,7 +993,7 @@ impl Chart {
                             if width(&l, Font::Sans, size) < slot / groups {
                                 let y = if p.y < 0.0 { y2 + size * 1.15 } else { y1 - size * 0.4 };
                                 s.text(x + bw / 2.0, y, &l, size, Font::Sans, Anchor::Middle, Paint::Ink)
-                                    .key(format!("val:{}:{cat}", se.name));
+                                    .key(format!("val:{}:{}", part(&se.name), part(cat)));
                             }
                         }
                     }
@@ -1023,7 +1023,7 @@ impl Chart {
                                 }
                             }
                             path.push(Seg::Z);
-                            let it = s.push(Shape::Path(path)).fill(self.paint(i)).opacity(0.18).key(format!("band:{}:{r}", se.name));
+                            let it = s.push(Shape::Path(path)).fill(self.paint(i)).opacity(0.18).key(format!("band:{}:{r}", part(&se.name)));
                             if framed {
                                 let n = if run.len() == 1 { 2 } else { 1 };
                                 let hi = run.iter().flat_map(|p| std::iter::repeat_n(corner(p) * 2, n));
@@ -1044,7 +1044,7 @@ impl Chart {
                             .enumerate()
                             .map(|(k, p)| if k == 0 { Seg::M(sx(p.x), sy(p.y)) } else { Seg::L(sx(p.x), sy(p.y)) })
                             .collect();
-                        let it = s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", se.name));
+                        let it = s.push(Shape::Path(path)).stroke(self.paint(i), sw).key(format!("line:{}:{r}", part(&se.name)));
                         if framed {
                             it.corners = run.iter().map(corner).collect();
                         }
@@ -1059,7 +1059,7 @@ impl Chart {
                         let alone = gap(k.checked_sub(1)) && gap(Some(k + 1));
                         if few || alone || Some(k) == last {
                             // The dot at a labeled end stays on the end.
-                            let key = if few || Some(k) != last { format!("pt:{}:{}", se.name, p.id) } else { format!("end:{}", se.name) };
+                            let key = if few || Some(k) != last { format!("pt:{}:{}", part(&se.name), part(&p.id)) } else { format!("end:{}", se.name) };
                             s.push(Shape::Circle { cx: sx(p.x), cy: sy(p.y), r: sw * 1.8 })
                                 .fill(self.paint(i))
                                 .stroke(Paint::Paper, sw * 0.8)
@@ -1088,7 +1088,7 @@ impl Chart {
                 let r = (size * 0.34).max(1.6);
                 for (i, se) in self.series.iter().enumerate() {
                     for p in se.pts.iter().flatten() {
-                        let key = if self.roams { format!(":{}", p.id) } else { format!("{}:{}", se.name, p.id) };
+                        let key = if self.roams { format!(":{}", part(&p.id)) } else { format!("{}:{}", part(&se.name), part(&p.id)) };
                         if p.lo < p.hi {
                             whisker(s, sx(p.x), sy(p.lo), sy(p.hi), r * 0.8, &key);
                         }
@@ -1183,23 +1183,23 @@ impl Chart {
                 if dots {
                     if p.lo < p.hi {
                         s.line(sx(p.lo), y, sx(p.hi), y, paint, (size / 5.5).max(1.2))
-                            .key(format!("iv:{}:{cat}", se.name));
+                            .key(format!("iv:{}:{}", part(&se.name), part(cat)));
                     }
-                    marker(s, i, sx(p.y), y, size * 0.42, paint).key(format!("pt:{}:{cat}", se.name)).tip(t);
+                    marker(s, i, sx(p.y), y, size * 0.42, paint).key(format!("pt:{}:{}", part(&se.name), part(cat))).tip(t);
                 } else {
                     let (a, b) = (sx(0f64.max(lo)), sx(p.y));
                     s.push(Shape::Rect { x: a.min(b), y: y - bh * 0.45, w: (b - a).abs(), h: bh * 0.9, r: 0.0 })
                         .fill(paint)
-                        .key(format!("bar:{}:{cat}", se.name))
+                        .key(format!("bar:{}:{}", part(&se.name), part(cat)))
                         .tip(t);
                     if p.lo < p.hi {
-                        s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1).key(format!("iv:{}:{cat}", se.name));
+                        s.line(sx(p.lo), y, sx(p.hi), y, Paint::Ink, 1.1).key(format!("iv:{}:{}", part(&se.name), part(cat)));
                     } else if spec.values.unwrap_or(groups <= 3.0 && self.cats.len() as f64 * groups <= 24.0) {
                         let l = fmt(p.y);
                         let (tx, an) =
                             if p.y < 0.0 { (b - size * 0.4, Anchor::End) } else { (b + size * 0.4, Anchor::Start) };
                         s.text(tx, y + size * 0.35, &l, size, Font::Sans, an, Paint::Ink)
-                            .key(format!("val:{}:{cat}", se.name));
+                            .key(format!("val:{}:{}", part(&se.name), part(cat)));
                     }
                 }
             }
@@ -1230,7 +1230,7 @@ impl Chart {
                 let x = pl + c as f64 * cw;
                 s.push(Shape::Rect { x, y, w: (cw - 1.0).max(0.5), h: (ch - 1.0).max(0.5), r: 0.0 })
                     .fill(Paint::Ramp(t(p.y)))
-                    .key(format!("cell:{}:{}", se.name, self.cats[c]))
+                    .key(format!("cell:{}:{}", part(&se.name), part(&self.cats[c])))
                     .tip(format!("{}, {}: {}", se.name, self.cats[c], fmt(p.y)));
                 let l = fmt(p.y);
                 if width(&l, Font::Sans, size) < cw - size * 0.5 && ch > size * 1.4 {
@@ -1268,6 +1268,8 @@ fn runs(pts: &[Option<Pt>]) -> Vec<Vec<Pt>> {
     }
     out
 }
+
+use crate::scene::key_part as part;
 
 fn whisker(s: &mut Scene, x: f64, y1: f64, y2: f64, cap: f64, key: &str) {
     s.line(x, y1, x, y2, Paint::Ink, 1.1).key(format!("iv:{key}"));

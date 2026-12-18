@@ -361,3 +361,39 @@ fn the_example_in_the_docs_works_as_written() {
     let d = clean(&docs[at..][..docs[at..].find("\n```").unwrap() + 1]);
     assert_eq!(titles(&d), ["2024", "2025", "2026"]);
 }
+
+#[test]
+fn different_marks_never_share_a_name() {
+    // A colon in a series or a category must not make two marks one.
+    let names = |text: &str| {
+        let d = clean(text);
+        let h = amatl_render::html::render(&d);
+        let html: Vec<Vec<String>> = h
+            .split("<section class=\"frame\"")
+            .skip(1)
+            .map(|f| f.split("data-key=\"").skip(1).map(|k| k[..k.find('"').unwrap()].to_string()).filter(|k| k.starts_with("bar:") || k.starts_with("pt:")).collect())
+            .collect();
+        let pptx: Vec<Vec<String>> = slides(&d)[1..]
+            .iter()
+            .map(|s| s.split("name=\"!!").skip(1).map(|k| k[..k.find('"').unwrap()].to_string()).filter(|k| k.starts_with("bar:") || k.starts_with("pt:")).collect())
+            .collect();
+        (html, pptx)
+    };
+    let bars = deck("type=bar x=time y=count series=zone frame=t transition=morph", &["t,time,count,zone", "1,00,20,UTC:09", "2,09:00,40,UTC"]);
+    let dots = deck("type=scatter x=x y=y series=s id=p frame=t transition=morph", &["t,x,y,s,p", "1,1,1,a:b,c", "2,2,2,a,b:c"]);
+    // In a diagram, node `a:0` and the first line of node `a`; edges a>b to
+    // c and a to b>c.
+    let flow = "::: diagram\n\"a\" -> \"a:0\"\n\"a>b\" -> \"c\"\n\"a\" -> \"b>c\"\n:::\n";
+    let d = clean(flow);
+    let h = amatl_render::html::render(&d);
+    let keys: Vec<&str> = h.split("data-key=\"").skip(1).map(|k| &k[..k.find('"').unwrap()]).collect();
+    let unique: BTreeSet<&str> = keys.iter().copied().collect();
+    assert_eq!(keys.len(), unique.len(), "{keys:?}");
+    for text in [bars, dots] {
+        let (html, pptx) = names(&text);
+        assert_eq!(html.len(), 2, "{html:?}");
+        assert!(html[0].iter().all(|k| !html[1].contains(k)), "{html:?}");
+        assert_eq!(pptx.len(), 2, "{pptx:?}");
+        assert!(pptx[0].iter().all(|k| !pptx[1].contains(k)), "{pptx:?}");
+    }
+}

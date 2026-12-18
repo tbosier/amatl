@@ -465,7 +465,12 @@ fn pieces(text: &str, font: Font) -> Vec<(String, Font)> {
     out
 }
 
-
+/// One part of a mark's key, with `%`, `:` and `>` written as `%25`, `%3A`
+/// and `%3E`, so that the parts of two different marks never join into the
+/// same key. Text without those signs is unchanged.
+pub fn key_part(v: impl std::fmt::Display) -> String {
+    v.to_string().replace('%', "%25").replace(':', "%3A").replace('>', "%3E")
+}
 
 #[cfg(test)]
 mod ramp_text {
