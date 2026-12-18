@@ -2138,7 +2138,7 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
                 match crate::esc::safe_href(dest_url) {
                     Some(href) => vec![Inline::Link { href, body }],
                     None => {
-                        self.p.diags.push(Diagnostic::warning("N164", format!("link to `{dest_url}` was removed: only http, https, mailto and relative links are kept")).at(span));
+                        self.p.diags.push(Diagnostic::warning("N164", format!("link to `{dest_url}` was removed: only http, https, mailto, doi and relative links are kept")).at(span).help("a relative link uses / between folders and does not start with //; write https:// for another site"));
                         body
                     }
                 }

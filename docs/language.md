@@ -65,6 +65,11 @@ Visitors were split at random by session.[^split]
 [^split]: Simulated data. See make_data.py.
 ```
 
+Links keep `http`, `https`, `mailto`, `doi` and relative targets. Any other
+target is removed with warning N164, and its text stays. So is a target
+with a backslash or one that starts with `//`, which a page opened as a file
+would follow to another machine.
+
 ## Headings, labels and references
 
 Give anything a label with `{#prefix:name}` and refer to it with

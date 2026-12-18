@@ -23,7 +23,7 @@ pub fn attr(s: &str) -> String {
 /// `javascript:` and for targets with control characters.
 pub fn safe_href(h: &str) -> Option<String> {
     let t = h.trim();
-    if t.is_empty() || t.chars().any(|c| c.is_control()) {
+    if t.is_empty() || t.chars().any(|c| c.is_control()) || t.contains('\\') || t.starts_with("//") {
         return None;
     }
     let head = t.split(['/', '?', '#']).next().unwrap_or("");
@@ -45,7 +45,12 @@ mod tests {
         for h in ["javascript:alert(1)", "JaVaScRiPt:x", "data:text/html,x", "vbscript:x", "file:///etc/passwd", "java\nscript:x"] {
             assert_eq!(safe_href(h), None, "{h}");
         }
-        for h in ["https://a.b/c:d", "#sec", "notes/x.html", "mailto:a@b.c", "a?x=1:2"] {
+        // A backslash or a leading // reaches another machine from a page
+        // opened as a file: \\host\share is a Windows network path.
+        for h in ["\\evil\\share", "\\\\evil\\share", "//evil/share", "/\\evil", "\\/evil", "a\\b.html", " //x"] {
+            assert_eq!(safe_href(h), None, "{h}");
+        }
+        for h in ["https://a.b/c:d", "#sec", "notes/x.html", "mailto:a@b.c", "a?x=1:2", "/docs/a.html"] {
             assert!(safe_href(h).is_some(), "{h}");
         }
     }

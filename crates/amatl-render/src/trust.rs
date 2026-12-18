@@ -415,3 +415,15 @@ fn a_source_cited_only_in_notes_is_not_listed() {
         }
     }
 }
+
+/// A link to a network path would open another machine's share from a page
+/// read as a file, so it is removed with a warning and its text kept.
+#[test]
+fn network_path_links_are_removed() {
+    let t = "[z](\\\\evil\\share) and [y](//evil/share) and [ok](notes/a.html)\n";
+    let (doc, diags) = compile(t, &[]);
+    assert_eq!(diags.iter().filter(|d| d.code == "N164" && d.help.is_some()).count(), 2, "{diags:?}");
+    let h = crate::html::render(&doc);
+    assert!(!h.contains("evil\"") && !h.contains("href=\"\\") && !h.contains("href=\"//"), "{h}");
+    assert!(h.contains("href=\"notes/a.html\"") && h.contains("z and y and"), "{h}");
+}
