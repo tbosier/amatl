@@ -224,7 +224,8 @@ fn number_rows(charts: &mut [Chart]) {
 
 /// The rows of one frame, with only the columns its chart draws.
 fn plotted(spec: &ChartSpec, grid: &Grid, rows: &[usize]) -> Grid {
-    let used = |c: &&String| **c == spec.x || spec.y.contains(c) || [&spec.series, &spec.low, &spec.high].into_iter().flatten().any(|u| u == *c);
+    let ys: std::collections::HashSet<&String> = spec.y.iter().collect();
+    let used = |c: &&String| **c == spec.x || ys.contains(*c) || [&spec.series, &spec.low, &spec.high].into_iter().flatten().any(|u| u == *c);
     let keep: Vec<usize> = (0..grid.cols.len()).filter(|i| used(&&grid.cols[*i])).collect();
     let take = |row: &[String]| keep.iter().map(|i| row[*i].clone()).collect::<Vec<_>>();
     Grid { cols: take(&grid.cols), rows: rows.iter().map(|r| take(&grid.rows[*r])).collect() }

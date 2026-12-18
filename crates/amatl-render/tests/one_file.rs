@@ -271,6 +271,24 @@ fn a_column_before_x_is_never_plotted_by_default() {
 }
 
 #[test]
+fn a_very_wide_table_is_refused_quickly() {
+    // Too many series is found before every column is looked up.
+    for (n, opts) in [(40_000, "type=line"), (10_000, "type=line highlight=c5")] {
+        let head: Vec<String> = (0..n).map(|i| format!("c{i}")).collect();
+        let row: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+        let rows = [head.join(","), row.join(",")];
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let t0 = std::time::Instant::now();
+        let (_, diags) = compile(&chart(opts, &rows));
+        let took = t0.elapsed().as_secs_f64();
+        // With highlight= the gray series are allowed; it must still be quick.
+        assert!(opts.contains("highlight") || diags.iter().any(|d| d.severity == Severity::Error), "{opts}");
+        eprintln!("{opts}: {took:.2}s");
+        assert!(took < 5.0, "{opts}: {took}s");
+    }
+}
+
+#[test]
 fn powerpoint_slides_name_the_same_point_the_same_way() {
     let mut rows = DOTS.to_vec();
     rows[1..].reverse();

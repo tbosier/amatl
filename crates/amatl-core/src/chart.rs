@@ -204,8 +204,11 @@ pub fn build(spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
 /// come from every row, so charts of different rows agree on them. Each
 /// point's `id` is its row; `grid` is left for the caller to fill.
 pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Result<Chart, String> {
+    // One lookup table, so that a very wide file costs time in proportion
+    // to its size.
+    let index: std::collections::HashMap<&str, usize> = grid.cols.iter().enumerate().map(|(i, c)| (c.as_str(), i)).collect();
     let col = |name: &str| -> Result<usize, String> {
-        grid.col(name).ok_or_else(|| {
+        index.get(name).copied().ok_or_else(|| {
             let hint = match crate::diag::suggest(name, grid.cols.iter().map(String::as_str)) {
                 Some(n) => format!("; did you mean `{n}`?"),
                 None => format!("; the columns are {}", grid.cols.join(", ")),
@@ -239,8 +242,16 @@ pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Resu
     if spec.y.is_empty() {
         return Err(format!("no column after `{}` to plot; set y=column (a column before x is plotted only when y names it)", spec.x));
     }
-    if let Some((_, y)) = spec.y.iter().enumerate().find(|(i, y)| spec.y[..*i].contains(y)) {
+    let mut named = std::collections::HashSet::new();
+    if let Some(y) = spec.y.iter().find(|y| !named.insert(y.as_str())) {
         return Err(format!("y names the column `{y}` twice"));
+    }
+    // Too many series is known before any column is read.
+    if spec.series.is_none() && spec.y.len() > MAX_SERIES && spec.ty != ChartType::Heatmap && spec.highlight.is_empty() {
+        return Err(format!(
+            "{} series is more than a reader can tell apart; keep {MAX_SERIES}, or name one with highlight=",
+            spec.y.len()
+        ));
     }
     if spec.low.is_some() != spec.high.is_some() {
         return Err("low and high come together: set both columns".into());
