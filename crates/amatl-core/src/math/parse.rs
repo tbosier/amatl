@@ -298,16 +298,31 @@ impl<'a> Parser<'a> {
         self.bump();
         let start = self.pos;
         let mut level = 0;
+        // The level outside a `\text{...}` group, where `%` is a percent sign.
+        let mut text: Option<i32> = None;
         while let Some(c) = self.bump() {
             match c {
                 '\\' => {
-                    self.bump();
+                    let word: String = self.s[self.pos..].chars().take_while(char::is_ascii_alphabetic).collect();
+                    if word.is_empty() {
+                        self.bump();
+                    } else {
+                        self.pos += word.len();
+                        if text.is_none() && super::macros::TEXT.contains(&word.as_str()) && self.s[self.pos..].trim_start().starts_with('{') {
+                            text = Some(level);
+                        }
+                    }
                 }
-                '%' => {
+                '%' if text.is_none() => {
                     while self.bump().is_some_and(|c| c != '\n') {}
                 }
                 '{' => level += 1,
-                '}' => level -= 1,
+                '}' => {
+                    level -= 1;
+                    if text == Some(level) {
+                        text = None;
+                    }
+                }
                 ']' if level <= 0 => return Ok(Some(start..self.pos - 1)),
                 _ => {}
             }

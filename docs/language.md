@@ -135,7 +135,9 @@ The math language is the LaTeX subset that people use in papers: scripts,
 `\frac`, `\sqrt`, Greek letters, `\sum` and `\int` with limits, operators
 such as `\Pr` and `\log`, accents, `\left( ... \right)`, `matrix`,
 `pmatrix`, `cases`, `aligned` and `gathered`, `\text{...}`, `\mathbb`,
-`\mathcal` and `\mathrm`. An unknown command is an error that names it.
+`\mathcal` and `\mathrm`. An unknown command is an error that names it. A `%`
+starts a comment that runs to the end of the line, as in TeX, except inside
+`\text{...}`, where it is a percent sign.
 
 The symbols are the ones in the standard LaTeX and amssymb tables: order and
 set relations with their negated forms, turnstiles from `\vdash` to

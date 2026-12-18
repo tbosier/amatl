@@ -370,3 +370,21 @@ fn macros_do_not_replace_diagram_arrows() {
         assert!(crate::html::render(&doc).contains("\u{3b1}"), "{front}");
     }
 }
+
+/// Inside `\text{...}` a `%` is a percent sign, in a diagram cell, a label
+/// and an optional argument as everywhere else. Outside it is a comment.
+#[test]
+fn percent_in_text_is_a_percent_sign() {
+    for (t, want) in [
+        ("$$\n\\begin{tikzcd}\\text{10%} \\arrow[r] & B\\end{tikzcd}\n$$\n", "10%"),
+        ("$$\n\\begin{tikzcd}A \\arrow[r, \"\\text{5%}\"] & \\mbox{20% off}\\end{tikzcd}\n$$\n", "20% off"),
+        ("$\\sqrt[\\text{3%}]{x}$ and $\\xrightarrow[\\text{4%}]{} y$\n", "4%"),
+    ] {
+        let doc = clean(t, &[]);
+        assert!(crate::html::render(&doc).contains(want), "{t}");
+    }
+    // A comment in a diagram still hides what follows it on its line.
+    let doc = clean("$$\n\\begin{tikzcd}A \\arrow[r] & B % & C\n\\end{tikzcd}\n$$\n", &[]);
+    let h = crate::html::render(&doc);
+    assert!(!h.contains(">C<"), "{h}");
+}

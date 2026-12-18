@@ -143,7 +143,7 @@ fn lex(s: &str) -> Lex<'_> {
     Lex { s, at: 0, text: None }
 }
 
-const TEXT: &[&str] = &["text", "textrm", "textbf", "textit", "mbox"];
+pub(super) const TEXT: &[&str] = &["text", "textrm", "textbf", "textit", "mbox"];
 
 /// How many arguments a built-in command takes. A macro that stands where
 /// one is expected is put in braces, so `\frac\N 2` and `x_\N` work.

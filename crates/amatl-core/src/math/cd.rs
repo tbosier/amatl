@@ -259,17 +259,25 @@ impl<'a> P<'a> {
         let mut cell = self.pos;
         let mut cuts: Vec<Range<usize>> = vec![];
         let (mut brace, mut env) = (0usize, 0usize);
+        // The brace depth outside a `\text{...}` group, while inside one,
+        // where `%` is a percent sign and not a comment.
+        let mut text: Option<usize> = None;
         let mut ended = false;
         while let Some(c) = self.peek() {
             let top = brace == 0 && env == 0;
             let at = self.pos;
             match c {
-                '%' => {
+                '%' if text.is_none() => {
                     self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
                     continue;
                 }
                 '{' => brace += 1,
-                '}' => brace = brace.saturating_sub(1),
+                '}' => {
+                    brace = brace.saturating_sub(1);
+                    if text == Some(brace) {
+                        text = None;
+                    }
+                }
                 '&' if top => {
                     let m = self.cell(cell..at, &mut cuts)?;
                     let row = rows.last_mut().unwrap();
@@ -309,6 +317,9 @@ impl<'a> P<'a> {
                     let cmd = &rest[..n];
                     self.pos = at + 1 + n;
                     let after = self.rest();
+                    if text.is_none() && super::macros::TEXT.contains(&cmd) && after.trim_start().starts_with('{') {
+                        text = Some(brace);
+                    }
                     if cmd == "begin" {
                         if self.s[at..].starts_with(BEGIN) {
                             return err(at..at + BEGIN.len(), "a tikzcd diagram cannot hold another one", "");
