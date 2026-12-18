@@ -55,3 +55,58 @@ fn check_and_build_report_the_same_problems() {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+/// Hidden files often hold keys and settings, so no path a document names
+/// may reach one, directly, through a hidden folder, or through a link.
+#[test]
+fn hidden_files_are_never_read() {
+    let d = folder("hidden", "");
+    std::fs::write(d.join(".env"), "k,v\nSECRET_KEY,4242\n").unwrap();
+    std::fs::create_dir_all(d.join(".ssh")).unwrap();
+    std::fs::write(d.join(".ssh/keys.csv"), "k,v\nSECRET_SSH,4343\n").unwrap();
+    std::fs::write(d.join(".refs.bib"), "@book{b, title={SECRET_BIB}, author={A}, year={2000}}\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(".env", d.join("plain.csv")).unwrap();
+    std::fs::write(d.join("ok.csv"), "k,v\na,1\nb,2\n").unwrap();
+    let doc = "---\nbibliography: .refs.bib\n---\n\n::: table {src=\".env\"}\n:::\n\n::: chart {data=\".ssh/keys.csv\" x=k y=v}\n:::\n\n::: chart {data=\"./.ssh/../ok.csv\" x=k y=v}\n:::\n\n![a](.ssh/x.png)\n\n::: chart {data=\"plain.csv\" x=k y=v}\n:::\n\n::: chart {data=\"ok.csv\" x=k y=v}\n:::\n";
+    std::fs::write(d.join("doc.md"), doc).unwrap();
+    let check = amatl(&["check", "doc.md"], &d);
+    let build = amatl(&["build", "doc.md", "--out", "o"], &d);
+    let p = problems(&check);
+    assert_eq!(check.status.code(), Some(1), "{p}");
+    assert_eq!(build.status.code(), Some(1));
+    assert!(!d.join("o").exists());
+    // Every hidden path is refused with its own code, at its place.
+    assert_eq!(p.matches("error[N165]").count(), if cfg!(unix) { 6 } else { 5 }, "{p}");
+    assert!(p.contains("doc.md:2:") && p.contains("doc.md:5:"), "{p}");
+    assert!(p.contains("= "), "{p}");
+    for secret in ["SECRET", "4242", "4343"] {
+        assert!(!p.contains(secret), "{secret}: {p}");
+    }
+    // A plain file is read, and the files read are listed.
+    let ok = amatl(&["check", "ok.md"], &{
+        std::fs::write(d.join("ok.md"), "::: chart {data=\"ok.csv\" x=k y=v}\n:::\n").unwrap();
+        d.clone()
+    });
+    assert_eq!(ok.status.code(), Some(0), "{}", problems(&ok));
+    assert!(String::from_utf8_lossy(&ok.stderr).contains("note: read ok.csv"), "{}", String::from_utf8_lossy(&ok.stderr));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A document saved straight into the home folder, or into a folder above
+/// it, would make the whole home folder its project, so it reads no files.
+#[test]
+fn a_home_folder_is_not_a_project() {
+    let d = folder("home", "::: chart {data=\"ok.csv\" x=k y=v}\n:::\n");
+    std::fs::write(d.join("ok.csv"), "k,v\na,1\nb,2\n").unwrap();
+    for home in [d.clone(), d.join("inner")] {
+        std::fs::create_dir_all(&home).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_amatl")).args(["check", "doc.md"]).env("HOME", &home).current_dir(&d).output().unwrap();
+        let p = problems(&o);
+        assert_eq!(o.status.code(), Some(1), "{p}");
+        assert!(p.contains("error[N166]") && p.contains("doc.md:1:") && p.contains("= "), "{p}");
+    }
+    let o = Command::new(env!("CARGO_BIN_EXE_amatl")).args(["check", "doc.md"]).env("HOME", d.join("elsewhere")).current_dir(&d).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", problems(&o));
+    std::fs::remove_dir_all(&d).unwrap();
+}

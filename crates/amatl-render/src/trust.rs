@@ -9,7 +9,7 @@ use std::path::Path;
 struct Files(&'static [(&'static str, &'static str)]);
 
 impl Loader for Files {
-    fn read(&self, p: &Path) -> Result<Vec<u8>, String> {
+    fn read(&self, p: &Path) -> Result<Vec<u8>, amatl_core::assets::AssetError> {
         self.0.iter().find(|f| Path::new(f.0) == p).map(|f| f.1.as_bytes().to_vec()).ok_or("not found".into())
     }
 }

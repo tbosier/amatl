@@ -316,12 +316,19 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
             Ok(b) => match std::str::from_utf8(&b).map_err(|_| "the file is not UTF-8".to_string()).and_then(cite::load) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    diags.push(Diagnostic::error("N140", format!("{path}: {e}")));
+                    let mut d = Diagnostic::error("N140", format!("{path}: {e}"));
+                    if let Some(span) = doc.meta.bibliography_span.clone() {
+                        d = d.at(span);
+                    }
+                    diags.push(d);
                     None
                 }
             },
             Err(e) => {
-                let mut d = Diagnostic::error("N130", e.message);
+                let mut d = Diagnostic::error(e.code, e.message);
+                if let Some(span) = doc.meta.bibliography_span.clone() {
+                    d = d.at(span);
+                }
                 if let Some(h) = e.help {
                     d = d.help(h);
                 }
@@ -532,7 +539,7 @@ mod tests {
 
     struct Mem(Vec<(&'static str, &'static str)>);
     impl Loader for Mem {
-        fn read(&self, p: &Path) -> Result<Vec<u8>, String> {
+        fn read(&self, p: &Path) -> Result<Vec<u8>, crate::assets::AssetError> {
             self.0.iter().find(|f| Path::new(f.0) == p).map(|f| f.1.as_bytes().to_vec()).ok_or("not found".into())
         }
     }

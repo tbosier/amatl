@@ -53,6 +53,8 @@ pub struct Meta {
     pub cover: bool,
     pub title_slide: bool,
     pub bibliography: Option<String>,
+    /// Where `bibliography:` is written, for problems with the file.
+    pub bibliography_span: Option<crate::diag::Span>,
     pub citation_style: String,
     pub four_by_three: bool,
     pub pptx_safe_fonts: bool,
@@ -88,6 +90,7 @@ impl Default for Meta {
             cover: false,
             title_slide: true,
             bibliography: None,
+            bibliography_span: None,
             citation_style: "author-date".into(),
             four_by_three: false,
             pptx_safe_fonts: false,
@@ -304,7 +307,10 @@ pub fn parse(text: &str, range: std::ops::Range<usize>, theme_override: Option<&
             "cover" => m.cover = flag!(),
             "title-slide" => m.title_slide = flag!(),
             "notes" => m.notes = flag!(),
-            "bibliography" => m.bibliography = Some(text!()),
+            "bibliography" => {
+                m.bibliography = Some(text!());
+                m.bibliography_span = Some(span.clone());
+            }
             "citation-style" => {
                 let t = text!();
                 if crate::cite::STYLES.iter().any(|(n, _)| *n == t) {

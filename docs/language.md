@@ -380,7 +380,7 @@ Stores by region, 2026.
 
 The text inside is the caption. `src` may be PNG, JPEG or SVG.
 SVG files are cleaned before use: scripts, event handlers and outside links
-are removed. Paths stay inside the document's folder.
+are removed. Paths follow the rules in [Files](#files).
 
 ### Tables
 
@@ -612,6 +612,25 @@ slide is its title. Choose a layout on that heading:
 
 A slide whose content does not fit gets a warning that names the slide. The
 compiler shrinks charts to make room for text before it gives up.
+
+## Files
+
+A document reads files through `src=`, `data=`, image links and
+`bibliography:`. Every path is relative to the document and stays inside
+its folder, which is the project folder. These are refused, and nothing is
+read:
+
+- a URL, an absolute path, a drive letter, a backslash or `..` (N130);
+- any part of the path that starts with a dot, such as `.env`,
+  `.ssh/id_ed25519` or `data/.cache/a.csv`, and a link that leads to one
+  (N165). Hidden files often hold keys and settings;
+- every file, when the document sits in your home folder, in `/`, or in a
+  folder above your home folder, such as `/Users` (N166). Such a project
+  would hold your whole home folder. Move the document and its files into a
+  folder of their own.
+
+`amatl check` and `amatl build` end with a line that lists the files the
+document read, so you can see what went into the outputs.
 
 ## Diagnostics
 

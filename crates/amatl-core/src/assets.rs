@@ -11,41 +11,87 @@ const MAX_DATA: usize = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct AssetError {
+    /// N130 for a file that cannot be read, N165 for a hidden file, N166
+    /// for a project folder that holds a whole home folder.
+    pub code: &'static str,
     pub message: String,
     pub help: Option<String>,
 }
 
 fn fail(m: impl Into<String>, help: Option<&str>) -> AssetError {
-    AssetError { message: m.into(), help: help.map(str::to_string) }
+    AssetError { code: "N130", message: m.into(), help: help.map(str::to_string) }
 }
+
+impl From<&str> for AssetError {
+    fn from(m: &str) -> Self {
+        fail(m, None)
+    }
+}
+
+impl From<String> for AssetError {
+    fn from(m: String) -> Self {
+        fail(m, None)
+    }
+}
+
+const HIDDEN_HELP: &str = "Amatl never reads a file or folder whose name starts with a dot, since those often hold keys and settings; rename it without the dot";
 
 /// Where files come from. The compiler never touches the filesystem directly.
 pub trait Loader {
     /// Read a file by a relative path that has already been checked.
-    fn read(&self, rel: &Path) -> Result<Vec<u8>, String>;
+    fn read(&self, rel: &Path) -> Result<Vec<u8>, AssetError>;
 }
 
 /// No files at all: for tests and for compiling a string.
 pub struct NoFiles;
 
 impl Loader for NoFiles {
-    fn read(&self, _: &Path) -> Result<Vec<u8>, String> {
+    fn read(&self, _: &Path) -> Result<Vec<u8>, AssetError> {
         Err("no files are available here".into())
     }
 }
 
-/// Files under one directory, the project root.
+/// Files under one directory, the project root. `read` lists the files that
+/// were read, so a build can say what went into it.
 pub struct DirLoader {
     pub root: PathBuf,
+    pub home: Option<PathBuf>,
+    pub read: std::cell::RefCell<Vec<PathBuf>>,
+}
+
+impl DirLoader {
+    /// A loader for the folder a document is in. `home` is the user's home
+    /// folder: a root that is it, or holds it, reads no files at all.
+    pub fn new(root: PathBuf, home: Option<PathBuf>) -> Self {
+        DirLoader { root, home, read: Default::default() }
+    }
 }
 
 impl Loader for DirLoader {
-    fn read(&self, rel: &Path) -> Result<Vec<u8>, String> {
+    fn read(&self, rel: &Path) -> Result<Vec<u8>, AssetError> {
         let root = self.root.canonicalize().map_err(|e| e.to_string())?;
+        // A document saved straight into the home folder, or into `/`, would
+        // make every file in the home folder part of its project.
+        let home = self.home.as_ref().and_then(|h| h.canonicalize().ok());
+        if root.parent().is_none() || home.is_some_and(|h| h.starts_with(&root)) {
+            return Err(AssetError {
+                code: "N166",
+                message: format!("the document is in {}, which holds your home folder, so it reads no files", root.display()),
+                help: Some("move the document and its files into a folder of their own".into()),
+            });
+        }
         let full = root.join(rel).canonicalize().map_err(|_| "file not found".to_string())?;
         // A symlink may not lead out of the project.
-        if !full.starts_with(&root) {
+        let Ok(inside) = full.strip_prefix(&root) else {
             return Err("the file is outside the project folder".into());
+        };
+        // Nor to a hidden file inside it.
+        if inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+            return Err(AssetError {
+                code: "N165",
+                message: format!("`{}` leads to a hidden file or folder", rel.display()),
+                help: Some(HIDDEN_HELP.into()),
+            });
         }
         let meta = std::fs::metadata(&full).map_err(|e| e.to_string())?;
         if !meta.is_file() {
@@ -54,7 +100,9 @@ impl Loader for DirLoader {
         if meta.len() as usize > MAX_FILE {
             return Err("the file is larger than 50 MB".into());
         }
-        std::fs::read(&full).map_err(|e| e.to_string())
+        let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
+        self.read.borrow_mut().push(rel.to_path_buf());
+        Ok(bytes)
     }
 }
 
@@ -74,6 +122,13 @@ pub fn check_path(p: &str) -> Result<PathBuf, AssetError> {
     let path = Path::new(p);
     for c in path.components() {
         match c {
+            Component::Normal(n) if n.to_string_lossy().starts_with('.') => {
+                return Err(AssetError {
+                    code: "N165",
+                    message: format!("`{p}` names a hidden file or folder"),
+                    help: Some(HIDDEN_HELP.into()),
+                });
+            }
             Component::Normal(_) | Component::CurDir => {}
             _ => return Err(fail(format!("`{p}` leaves the project folder"), help)),
         }
@@ -86,7 +141,10 @@ pub fn check_path(p: &str) -> Result<PathBuf, AssetError> {
 
 fn read(loader: &dyn Loader, p: &str) -> Result<Vec<u8>, AssetError> {
     let rel = check_path(p)?;
-    loader.read(&rel).map_err(|e| fail(format!("cannot read `{p}`: {e}"), None))
+    loader.read(&rel).map_err(|e| match e.code {
+        "N130" => fail(format!("cannot read `{p}`: {}", e.message), e.help.as_deref()),
+        _ => e,
+    })
 }
 
 /// Read a data file (CSV, BibTeX).
@@ -306,6 +364,9 @@ mod tests {
     fn paths_stay_inside() {
         for bad in ["../x.png", "/etc/passwd", "a/../../b", "https://x.org/a.png", "C:/a.png", "a\\b.png", ""] {
             assert!(check_path(bad).is_err(), "{bad}");
+        }
+        for hidden in [".env", ".ssh/id_ed25519", "a/.git/config", "./.x.csv", "..data/a.csv", "a/.b/c.png"] {
+            assert_eq!(check_path(hidden).unwrap_err().code, "N165", "{hidden}");
         }
         assert!(check_path("figs/a.png").is_ok());
         assert!(check_path("./a.png").is_ok());

@@ -110,6 +110,8 @@ pub struct Compiled {
     pub doc: Document,
     pub diags: Vec<Diagnostic>,
     pub text: String,
+    /// The files the document read, in the order it read them.
+    pub read: Vec<PathBuf>,
 }
 
 /// Read, parse and resolve a document.
@@ -123,10 +125,11 @@ pub fn compile(file: &Path, theme: Option<&str>) -> Result<Compiled, String> {
         }
     }
     let root = file.parent().map(Path::to_path_buf).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
-    let loader = DirLoader { root };
+    let loader = DirLoader::new(root, std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from));
     let d = Diags::default();
     let doc = amatl_core::compile(&text, &loader, theme, &d);
-    Ok(Compiled { doc, diags: d.take(), text })
+    let read = loader.read.into_inner();
+    Ok(Compiled { doc, diags: d.take(), text, read })
 }
 
 fn name(file: &Path) -> String {
@@ -190,9 +193,19 @@ fn outputs(file: &Path, c: &Compiled, to: &[Format], strict: bool) -> Result<Opt
     Ok((!report(file, c, &later, strict)).then_some((rendered, later)))
 }
 
+/// Say which files went into the outputs, so nothing is published unseen.
+fn list_read(c: &Compiled) {
+    let mut seen = std::collections::HashSet::new();
+    let names: Vec<String> = c.read.iter().filter(|p| seen.insert(*p)).map(|p| p.display().to_string()).collect();
+    if !names.is_empty() {
+        eprintln!("note: read {}", names.join(", "));
+    }
+}
+
 fn check(file: &Path, strict: bool) -> Result<ExitCode, String> {
     let c = compile(file, None)?;
     let Some((_, later)) = outputs(file, &c, &[], strict)? else { return Ok(ExitCode::from(1)) };
+    list_read(&c);
     if c.diags.is_empty() && later.is_empty() {
         eprintln!("{}: no problems found", name(file));
     }
@@ -213,6 +226,7 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
         eprintln!("nothing was written");
         return Ok(ExitCode::from(1));
     };
+    list_read(&c);
     let default_out = out.is_none();
     let dir = match out {
         Some(o) => o.to_path_buf(),

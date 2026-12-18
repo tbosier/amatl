@@ -1002,7 +1002,7 @@ impl<'a> Parser<'a> {
                 Some(a)
             }
             Err(e) => {
-                let mut d = Diagnostic::error("N130", e.message).at(span);
+                let mut d = Diagnostic::error(e.code, e.message).at(span);
                 if let Some(h) = e.help {
                     d = d.help(h);
                 }
@@ -1110,7 +1110,7 @@ impl<'a> Parser<'a> {
         match assets::read_data(self.loader, path) {
             Ok(b) => Some(b),
             Err(e) => {
-                let mut d = Diagnostic::error("N130", e.message).at(span);
+                let mut d = Diagnostic::error(e.code, e.message).at(span);
                 if let Some(h) = e.help {
                     d = d.help(h);
                 }
