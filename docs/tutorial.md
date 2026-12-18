@@ -3,6 +3,32 @@
 This takes about fifteen minutes. You will write a short paper, check it,
 watch it update as you type, and turn the same ideas into slides.
 
+## 0. Install
+
+On macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/tbosier/amatl/releases/latest/download/install.sh | sh
+```
+
+This puts `amatl` in `~/.local/bin` after checking the download's
+checksum. If that folder is not on your `PATH`, the script prints the line
+to add. For Windows, for a manual download, or to build with
+`cargo install`, see [Install](../README.md#install) in the README.
+Check that it worked:
+
+```sh
+amatl --version
+```
+
+To see what Amatl makes before you write anything, try the explainer
+starter. It is one file with an animated chart and an animated equation:
+
+```sh
+amatl init --kind explainer my-first
+amatl build my-first/explainer.md --open
+```
+
 ## 1. Start a paper
 
 ```sh

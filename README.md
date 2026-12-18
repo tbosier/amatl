@@ -74,17 +74,105 @@ keeps the numbers in the text traceable to the scripts that made them.
 
 ## Install
 
-Amatl is one binary with its fonts and its PDF engine inside. Until there
-are prebuilt releases, build it with a recent stable Rust:
+Amatl is one program with its fonts and its PDF engine inside. It needs
+nothing else.
+
+On macOS or Linux, run:
 
 ```sh
-cargo install --locked --git https://github.com/tbosier/amatl amatl
+curl -fsSL https://github.com/tbosier/amatl/releases/latest/download/install.sh | sh
 ```
+
+The script downloads the build for your computer from the
+[latest release](https://github.com/tbosier/amatl/releases/latest) over
+HTTPS, checks it against the release's SHA-256 checksums, and puts `amatl`
+in `~/.local/bin`. The checksum catches a broken or cut-off download; it
+comes from the same release, so it cannot vouch for the release itself. It does not use
+`sudo` and does not edit your shell profile. If `~/.local/bin` is not on
+your `PATH`, it prints the line to add. To install somewhere else, set
+`AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.0`.
+
+To install by hand, download the archive for your system from the
+[releases page](https://github.com/tbosier/amatl/releases), with
+`SHA256SUMS`:
+
+| System | Archive |
+|---|---|
+| macOS, Apple silicon | `amatl-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `amatl-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64 | `amatl-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `amatl-aarch64-unknown-linux-musl.tar.gz` |
+| Windows, x86-64 | `amatl-x86_64-pc-windows-msvc.zip` |
+
+The Linux builds are static: they do not use the system's C library, so
+they do not depend on which distribution you run. On macOS, with the Apple
+silicon archive (on Linux, use `sha256sum -c` in place of
+`shasum -a 256 -c`, and the archive name for your system):
+
+```sh
+f=amatl-aarch64-apple-darwin
+grep " $f.tar.gz\$" SHA256SUMS | shasum -a 256 -c &&
+  tar -xzf $f.tar.gz &&
+  mkdir -p ~/.local/bin &&
+  mv $f/amatl ~/.local/bin/
+```
+
+The `&&` stops the install if the checksum does not match.
+
+On macOS, a file downloaded in a web browser is quarantined, and the system
+refuses to run a program that is not from the App Store or an identified
+developer. `curl -LO` does not set the flag, so download with it, or
+clear the flag once with `xattr -d com.apple.quarantine ~/.local/bin/amatl`.
+
+On Windows, in PowerShell:
+
+```powershell
+$v = "v0.2.0"
+$base = "https://github.com/tbosier/amatl/releases/download/$v"
+Invoke-WebRequest "$base/amatl-x86_64-pc-windows-msvc.zip" -OutFile amatl.zip
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+(Get-FileHash amatl.zip -Algorithm SHA256).Hash.ToLower()
+Select-String "amatl-x86_64-pc-windows-msvc.zip" SHA256SUMS
+```
+
+The two hashes must match. Then unzip it into a folder of your choice and
+add that folder to your `PATH`:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\amatl"
+Expand-Archive amatl.zip -DestinationPath $env:TEMP\amatl -Force
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item $env:TEMP\amatl\amatl-x86_64-pc-windows-msvc\amatl.exe $dir
+[Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path', 'User'));$dir", "User")
+```
+
+Open a new terminal for the `PATH` change to apply.
+
+With a recent stable Rust, you can build it yourself instead:
+
+```sh
+cargo install --locked --git https://github.com/tbosier/amatl --tag v0.2.0 amatl
+```
+
+`amatl --version` prints the version you have.
 
 ## Start
 
 ```sh
-amatl init --kind paper my-paper     # or report, notes, deck
+amatl init --kind explainer my-first   # a short web page with two animations
+amatl build my-first/explainer.md --open
+```
+
+`--open` builds the PDF and the web page, then hands the page to your
+system's opener (`open` on macOS, `xdg-open` on Linux, Explorer on
+Windows), which shows it in your default browser. The chart and the
+equation play through their frames when they come into view. Edit
+the numbers in the tables in `explainer.md` and build again.
+
+The other starters are `paper`, `report`, `notes` and `deck`:
+
+```sh
+amatl init --kind paper my-paper     # or report, notes, deck, explainer
 cd my-paper
 amatl preview paper.md               # live preview at http://127.0.0.1:4317/
 amatl check paper.md                 # report problems, write nothing
