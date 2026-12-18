@@ -546,6 +546,22 @@ impl T<'_> {
                     .help("use fewer columns, shorter labels or a smaller column sep, or give it more width"),
             );
         }
+        if !d.crossed.is_empty() {
+            let name = |&(i, j): &(usize, usize)| match &c.arrows[i].labels[j].body {
+                amatl_core::math::cd::LabelBody::Math(m) => format!("`{}`", m.plain()),
+                amatl_core::math::cd::LabelBody::Corner(..) => "a corner mark".into(),
+            };
+            let mut names: Vec<String> = d.crossed.iter().take(3).map(name).collect();
+            if d.crossed.len() > 3 {
+                names.push(format!("{} more", d.crossed.len() - 3));
+            }
+            let (what, verb) = if d.crossed.len() == 1 { ("the label", "lies") } else { ("the labels", "lie") };
+            self.warnings.push(
+                Diagnostic::warning("N303", format!("{what} {} {verb} on another arrow or label, and no gap can grow to clear it", names.join(", ")))
+                    .at(span.clone())
+                    .help("put the label on the other side of its arrow with a ' after it, as in \"f\"', or move it with near start or near end"),
+            );
+        }
         let num = number.as_ref().map(|n| esc_text(n));
         o.push_str(&crate::cd::typst(c, &d, scale, num.as_deref()));
     }

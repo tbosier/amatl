@@ -222,7 +222,9 @@ distances, and `sep` sets both. The names are `tiny`, `small`, `scriptsize`,
 `normal`, `large` and `huge`, or give a length such as `3em`. Where a label
 would hit another arrow or another arrow's label, the gap grows to fit it.
 Two labels of the same arrow can still overlap if you put them in the same
-place.
+place. Where no gap can help, as with a label between two parallel arrows,
+the label stays where you put it and the PDF build warns with N303. Put the
+label on the outer side of its arrow with a `'`, as in `"g"'`.
 
 Objects and arrows that appear in two frames of an animation move between
 them with `transition=morph`. An object written twice, such as two cells

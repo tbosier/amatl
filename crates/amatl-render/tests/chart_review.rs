@@ -187,6 +187,20 @@ fn values_too_large_to_draw_are_refused() {
 }
 
 #[test]
+fn a_label_left_on_another_arrow_is_reported() {
+    let warned = |t: &str| {
+        let d = clean(t);
+        let (_, w) = amatl_render::pdf::pdf(&d).unwrap();
+        w.into_iter().filter(|w| w.code == "N303").collect::<Vec<_>>()
+    };
+    let w = warned("$$\n\\begin{tikzcd}A \\rar[\"foo\", shift left] \\rar[\"bar\", shift right] & B\\end{tikzcd}\n$$\n");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].message.contains("`bar`") && w[0].span.is_some() && w[0].help.is_some(), "{w:?}");
+    // Swapping the label to the outside clears it.
+    assert!(warned("$$\n\\begin{tikzcd}A \\rar[\"foo\", shift left] \\rar[\"bar\"', shift right] & B\\end{tikzcd}\n$$\n").is_empty());
+}
+
+#[test]
 fn a_category_highlight_keeps_the_legend_and_lines_in_color() {
     let h = all_outputs(&chart("type=bar x=month y=A,B highlight=May", &["month,A,B", "May,3,1", "June,3,3"]), true);
     let legend = &h[h.find("class=\"art").unwrap()..];

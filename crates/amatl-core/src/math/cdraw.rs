@@ -71,6 +71,9 @@ pub struct Drawing<'a> {
     pub marks: Vec<Mark>,
     /// One key per arrow: its ends and its label.
     pub keys: Vec<String>,
+    /// Labels that still lie on another arrow or its label after the gaps
+    /// grew, such as a label between two parallel arrows: (arrow, label).
+    pub crossed: Vec<(usize, usize)>,
 }
 
 type V = (f64, f64);
@@ -293,7 +296,7 @@ pub fn draw<'a>(cd: &'a Cd, sizes: &[Size]) -> Drawing<'a> {
                 break;
             }
             let last = open.as_ref().unwrap_or(&first);
-            for p in &found {
+            for (p, _) in &found {
                 for (d, at, v) in [(&mut dx, &last.xs, p.0), (&mut dy, &last.ys, p.1)] {
                     if let Some(i) = (0..d.len()).find(|&i| v < at[i + 1]) {
                         d[i] += 0.12;
@@ -309,9 +312,10 @@ pub fn draw<'a>(cd: &'a Cd, sizes: &[Size]) -> Drawing<'a> {
             _ => first,
         }
     };
+    let crossed: Vec<(usize, usize)> = meetings(cd, &plan).into_iter().map(|(_, at)| at).collect();
     let center = |(r, c): (usize, usize)| (plan.xs[c], plan.ys[r]);
 
-    let mut out = Drawing::default();
+    let mut out = Drawing { crossed, ..Default::default() };
     let mut seen = std::collections::HashMap::new();
     let mut unique = |k: String| {
         let k: String = k.chars().take(80).collect();
@@ -429,7 +433,7 @@ fn beside(a: &Arrow, curve: &Curve, side: Side, pos: f64, s: Size) -> (V, i8) {
 }
 
 /// Middles of labels that touch another arrow or label.
-fn meetings(cd: &Cd, plan: &Plan) -> Vec<V> {
+fn meetings(cd: &Cd, plan: &Plan) -> Vec<(V, (usize, usize))> {
     const STEPS: u32 = 24;
     let lines: Vec<Vec<V>> = plan.curves.iter().map(|c| (0..=STEPS).map(|i| c.at(f64::from(i) / f64::from(STEPS))).collect()).collect();
     let mut out = vec![];
@@ -440,7 +444,7 @@ fn meetings(cd: &Cd, plan: &Plan) -> Vec<V> {
             let line = |k: usize| k != i && !cd.arrows[k].phantom && lines[k].windows(2).any(|w| b.meets(w[0], w[1]));
             let label = |k: usize| k != i && !cd.arrows[k].phantom && plan.boxes[k].iter().any(|o| o.x0 < b.x1 && o.x1 > b.x0 && o.y0 < b.y1 && o.y1 > b.y0);
             if (0..cd.arrows.len()).any(|k| line(k) || label(k)) {
-                out.push(plan.labels[i][j].0);
+                out.push((plan.labels[i][j].0, (i, j)));
             }
         }
     }
