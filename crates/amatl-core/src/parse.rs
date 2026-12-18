@@ -17,6 +17,7 @@ use pulldown_cmark::{self as md, Event, Options, Tag, TagEnd};
 use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 24;
+const DEEP_HELP: &str = "nest fewer blocks, lists, quotes and emphasis inside one another";
 /// Stands in for a piece of source while Markdown is read around it. It is
 /// only ever recognized by where it was put, so a document may contain it.
 const MARK: char = '\u{e000}';
@@ -197,6 +198,8 @@ struct Held {
 }
 
 pub struct Parser<'a> {
+    /// How many blocks the text being read sits inside.
+    depth: usize,
     pub text: &'a str,
     pub diags: &'a Diags,
     pub loader: &'a dyn Loader,
@@ -239,7 +242,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             (m, 0)
         }
     };
-    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![], held: vec![] };
+    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![], held: vec![], depth: 0 };
     let raws = p.scan(body_at, text.len(), 0);
     let mut doc = Document {
         meta: p.meta.clone(),
@@ -575,7 +578,7 @@ impl<'a> Parser<'a> {
                     }
                 };
                 let body = if depth + 1 > MAX_DEPTH {
-                    self.err("N113", format!("blocks nest more than {MAX_DEPTH} deep"), pos..end);
+                    self.diags.push(Diagnostic::error("N113", format!("blocks nest more than {MAX_DEPTH} deep")).at(pos..end).help(DEEP_HELP));
                     vec![]
                 } else if matches!(name.as_str(), "diagram" | "notes-raw") {
                     vec![Raw::Md(end..inner_end)]
@@ -638,6 +641,13 @@ impl<'a> Parser<'a> {
     }
 
     fn blocks(&mut self, raws: &[Raw], depth: usize) -> Vec<Block> {
+        let outer = std::mem::replace(&mut self.depth, depth);
+        let out = self.blocks_at(raws, depth);
+        self.depth = outer;
+        out
+    }
+
+    fn blocks_at(&mut self, raws: &[Raw], depth: usize) -> Vec<Block> {
         let mut out = vec![];
         for r in raws {
             match r {
@@ -696,7 +706,7 @@ impl<'a> Parser<'a> {
         }
         origin.piece(s.len(), at);
         s += &text[at..span.end];
-        let events = md_events(&s);
+        let events = self.shallow(md_events(&s), &origin);
         let found = placed(&events, &marks);
         if found.iter().all(|f| *f) {
             let held: Vec<(usize, Held)> = marks.into_iter().zip(held).collect();
@@ -773,8 +783,54 @@ impl<'a> Parser<'a> {
     }
 
     fn md_mapped(&mut self, s: &str, origin: &Origin) -> Vec<Block> {
-        let events = md_events(s);
+        let events = self.shallow(md_events(s), origin);
         MdBuilder { p: self, src: s, origin, held: &[], events: &events, i: 0, in_ref: false }.blocks(None)
+    }
+
+    /// Lists, quotes and emphasis count toward the same depth as blocks. A
+    /// part that goes deeper is reported and left out, so that nothing
+    /// after it recurses without bound or reaches a writer's own limit.
+    fn shallow<'e>(&mut self, mut events: Events<'e>, origin: &Origin) -> Events<'e> {
+        let nests = |e: &Event| match e {
+            Event::Start(t) => !matches!(t, Tag::Paragraph | Tag::Item | Tag::Heading { .. } | Tag::Table(_) | Tag::TableHead | Tag::TableRow | Tag::TableCell | Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_)),
+            _ => false,
+        };
+        let budget = MAX_DEPTH.saturating_sub(self.depth);
+        let (mut level, mut i) = (0usize, 0);
+        let mut stack: Vec<bool> = vec![];
+        while i < events.len() {
+            match &events[i].0 {
+                Event::Start(_) => {
+                    let n = nests(&events[i].0);
+                    if n && level + 1 > budget {
+                        let span = origin.span(&events[i].1);
+                        self.diags.push(Diagnostic::error("N113", format!("lists, quotes, emphasis and blocks nest more than {MAX_DEPTH} deep")).at(span).help(DEEP_HELP));
+                        // Leave out this part, up to its matching end.
+                        let mut d = 0;
+                        let mut j = i;
+                        while j < events.len() {
+                            match events[j].0 {
+                                Event::Start(_) => d += 1,
+                                Event::End(_) => d -= 1,
+                                _ => {}
+                            }
+                            j += 1;
+                            if d == 0 {
+                                break;
+                            }
+                        }
+                        events.drain(i..j);
+                        continue;
+                    }
+                    level += usize::from(n);
+                    stack.push(n);
+                }
+                Event::End(_) => level -= usize::from(stack.pop().unwrap_or(false)),
+                _ => {}
+            }
+            i += 1;
+        }
+        events
     }
 
     fn fence(&mut self, r: &Raw, depth: usize) -> Option<Block> {

@@ -329,6 +329,9 @@ Right.
 ::::
 ```
 
+Blocks, lists, quotes and emphasis together nest at most 24 deep. Anything
+deeper is an error (N113) and is left out.
+
 Options go in braces after the name. Values with spaces need quotes. Inside
 them write `\"` for a quote mark. Every other backslash stays as written,
 so TeX reads the same as anywhere else: `title="The set $\N$"` works, and

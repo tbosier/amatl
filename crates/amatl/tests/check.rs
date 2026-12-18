@@ -110,3 +110,39 @@ fn a_home_folder_is_not_a_project() {
     assert_eq!(o.status.code(), Some(0), "{}", problems(&o));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Deep lists, quotes and emphasis are reported at their place, never a
+/// crash or a failure inside a writer. Up to the limit, every output is made.
+#[test]
+fn deep_nesting_is_a_diagnostic() {
+    let fences: String = (0..23).map(|i| format!("{} note\n", ":".repeat(30 - i))).collect();
+    let ends: String = (0..23).map(|i| format!("{}\n", ":".repeat(8 + i))).collect();
+    let deep = [
+        ("list150", "- ".repeat(150) + "x\n"),
+        ("list2000", "- ".repeat(2000) + "x\n"),
+        ("quote4000", "> ".repeat(4000) + "x\n"),
+        ("emph", "*a _".repeat(600) + "x" + &"_ b*".repeat(600) + "\n"),
+        ("mixed", format!("{fences}- - x\n{ends}")),
+    ];
+    for (name, text) in deep {
+        let d = folder(name, &text);
+        let o = amatl(&["check", "doc.md"], &d);
+        let p = problems(&o);
+        assert_eq!(o.status.code(), Some(1), "{name}: {p}");
+        assert!(p.contains("error[N113]") && p.contains("doc.md:") && p.contains("= nest fewer"), "{name}: {p}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    let fine = [
+        ("list24", "- ".repeat(24) + "x\n"),
+        ("quote24", "> ".repeat(24) + "x\n"),
+        ("emph24", "*a _".repeat(12) + "x" + &"_ b*".repeat(12) + "\n"),
+        ("fence23", format!("{fences}> x\n{ends}")),
+        ("deck24", format!("---\nkind: deck\n---\n\n# S\n\n{}x\n", "> ".repeat(24))),
+    ];
+    for (name, text) in fine {
+        let d = folder(name, &text);
+        let o = amatl(&["build", "doc.md", "--strict", "--out", "o"], &d);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", problems(&o));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
