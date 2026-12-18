@@ -509,6 +509,8 @@ mod tests {
             (r"\abs: '|#1|'", r"\abs{x}", "|x|"),
             (r"\defeq: \mathrel{:=}", r"a \defeq b", "a := b"),
             (r"\D: '#1'''", r"\D{f}", "f^′"),
+            // The highest argument says how many; a lower one may go unused.
+            (r"\second: '#2'", r"\second{a}{b} c", "bc"),
         ] {
             let (m, d) = p(&format!("macros:\n  {line}\ntitle: T"));
             assert!(d.is_empty(), "{line}: {d:?}");
@@ -529,7 +531,6 @@ mod tests {
             (r"\N: \\mathbb{N}", "line break"),
             (r"N: \mathbb{N}", "start with a backslash"),
             (r"\set{#1}: x", "not a macro name"),
-            (r"\f: 'a#2'", "uses #2 but not #1"),
             (r"\alpha: x", "already a command"),
             (r"\f: \f x", "uses itself"),
         ] {

@@ -505,11 +505,9 @@ fn count_args(body: &str) -> Result<usize, String> {
     let toks: Vec<_> = lex(body).collect();
     let used: BTreeSet<usize> =
         toks.windows(2).filter(|w| w[0].1 == "#").filter_map(|w| w[1].1.parse().ok()).filter(|n| *n > 0).collect();
-    let max = used.last().copied().unwrap_or(0);
-    match (1..=max).find(|n| !used.contains(n)) {
-        Some(n) => Err(format!("it uses #{max} but not #{n}")),
-        None => Ok(max),
-    }
+    // The highest one says how many, as the reference says. A lower one may
+    // go unused, as in TeX, where \newcommand{\second}[2]{#2} is fine.
+    Ok(used.last().copied().unwrap_or(0))
 }
 
 pub const QUOTE: &str = "put the definition in single quotes, where YAML leaves backslashes, braces and # alone:  \\set: '\\{ #1 \\}'";
