@@ -165,9 +165,11 @@ pub fn load(loader: &dyn Loader, p: &str) -> Result<Asset, AssetError> {
 pub fn image(p: &str, bytes: Vec<u8>) -> Result<Asset, AssetError> {
     let (format, w, h, bytes) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let (w, h) = png_size(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged PNG"), None))?;
+        let bytes = strip_png(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged PNG"), None))?;
         (AssetFormat::Png, w, h, bytes)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         let (w, h) = jpeg_size(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged JPEG"), None))?;
+        let bytes = strip_jpeg(&bytes).ok_or_else(|| fail(format!("`{p}` is a damaged JPEG"), None))?;
         (AssetFormat::Jpeg, w, h, bytes)
     } else if looks_like_svg(&bytes) {
         let text = std::str::from_utf8(&bytes).map_err(|_| fail(format!("`{p}` is not UTF-8 SVG"), None))?;
@@ -180,6 +182,133 @@ pub fn image(p: &str, bytes: Vec<u8>) -> Result<Asset, AssetError> {
         return Err(fail(format!("`{p}` has an unusable size ({w} × {h})"), None));
     }
     Ok(Asset { path: p.to_string(), format, bytes: Arc::new(bytes), width: w, height: h })
+}
+
+/// The PNG and EXIF checksum.
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+/// The orientation an EXIF (TIFF) block gives the picture, if any.
+fn orientation(t: &[u8]) -> Option<u16> {
+    let big = match t.get(..2)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let u16_at = |i: usize| -> Option<u16> {
+        let b: [u8; 2] = t.get(i..i + 2)?.try_into().ok()?;
+        Some(if big { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) })
+    };
+    let u32_at = |i: usize| -> Option<u32> {
+        let b: [u8; 4] = t.get(i..i + 4)?.try_into().ok()?;
+        Some(if big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+    };
+    let ifd = u32_at(4)? as usize;
+    let n = u16_at(ifd)? as usize;
+    (0..n.min(1000)).map(|k| ifd + 2 + 12 * k).find(|&e| u16_at(e) == Some(0x0112)).and_then(|e| u16_at(e + 8))
+}
+
+/// An EXIF block that says only how the picture is turned.
+fn exif_turn(o: u16) -> Vec<u8> {
+    let mut t = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+    t.extend_from_slice(&o.to_be_bytes());
+    t.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    t
+}
+
+/// A turned picture keeps its turn; any other EXIF is left out.
+fn kept_exif(t: &[u8]) -> Option<Vec<u8>> {
+    orientation(t).filter(|o| (2..=8).contains(o)).map(exif_turn)
+}
+
+/// Leave out the text, dates and EXIF a PNG carries. Every chunk that
+/// changes the picture, such as the color profile, stays. A broken chunk
+/// ends the file there, since no reader goes past it either.
+fn strip_png(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = b.get(..8)?.to_vec();
+    let mut i = 8;
+    while i < b.len() {
+        let Some(n) = b.get(i..i + 4).map(|l| u32::from_be_bytes(l.try_into().unwrap()) as usize) else { break };
+        let end = i.saturating_add(12).saturating_add(n);
+        let (Some(kind), Some(chunk)) = (b.get(i + 4..i + 8), b.get(i..end)) else { break };
+        match kind {
+            b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" => {}
+            b"eXIf" => {
+                if let Some(t) = kept_exif(&b[i + 8..i + 8 + n]) {
+                    let mut c = (t.len() as u32).to_be_bytes().to_vec();
+                    c.extend_from_slice(b"eXIf");
+                    c.extend_from_slice(&t);
+                    let crc = crc32(&c[4..]);
+                    c.extend_from_slice(&crc.to_be_bytes());
+                    out.extend(c);
+                }
+            }
+            _ => out.extend_from_slice(chunk),
+        }
+        i = end;
+    }
+    Some(out)
+}
+
+/// Leave out the EXIF, XMP, IPTC and comments a JPEG carries. The JFIF
+/// header, the ICC profile, Adobe's color marker and a turn stay. None when
+/// the segments do not add up.
+fn strip_jpeg(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = b[..2].to_vec();
+    let mut i = 2;
+    loop {
+        while b.get(i) == Some(&0xff) && b.get(i + 1) == Some(&0xff) {
+            i += 1;
+        }
+        if *b.get(i)? != 0xff {
+            return None;
+        }
+        let m = *b.get(i + 1)?;
+        if m == 0xd9 || m == 0x01 || (0xd0..=0xd7).contains(&m) {
+            out.extend_from_slice(&b[i..i + 2]);
+            i += 2;
+            if m == 0xd9 {
+                return Some(out);
+            }
+            continue;
+        }
+        if m == 0xda {
+            // The picture itself, to the end of the file.
+            out.extend_from_slice(&b[i..]);
+            return Some(out);
+        }
+        let len = u16::from_be_bytes(b.get(i + 2..i + 4)?.try_into().ok()?) as usize;
+        let seg = b.get(i..i + 2 + len)?;
+        let data = seg.get(4..)?;
+        let keep = match m {
+            0xe0 => data.starts_with(b"JFIF\0") || data.starts_with(b"JFXX\0"),
+            0xe1 => {
+                if let Some(t) = data.strip_prefix(b"Exif\0\0").and_then(kept_exif) {
+                    let body = [b"Exif\0\0".as_slice(), &t].concat();
+                    out.extend_from_slice(&[0xff, 0xe1]);
+                    out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+                    out.extend(body);
+                }
+                false
+            }
+            0xe2 => data.starts_with(b"ICC_PROFILE\0"),
+            0xee => data.starts_with(b"Adobe"),
+            0xe3..=0xef | 0xfe => false,
+            _ => true,
+        };
+        if keep {
+            out.extend_from_slice(seg);
+        }
+        i += 2 + len;
+    }
 }
 
 fn png_size(b: &[u8]) -> Option<(f64, f64)> {
@@ -394,6 +523,90 @@ mod tests {
     fn dtd_entities_are_refused() {
         let bomb = r#"<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "aaaa">]><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><text>&a;</text></svg>"#;
         assert!(sanitize_svg(bomb).is_err());
+    }
+
+    fn png_chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut c = (data.len() as u32).to_be_bytes().to_vec();
+        c.extend_from_slice(kind);
+        c.extend_from_slice(data);
+        let crc = crc32(&c[4..]);
+        c.extend_from_slice(&crc.to_be_bytes());
+        c
+    }
+
+    /// An EXIF block, big-endian, holding an orientation and a GPS pointer.
+    fn exif(orientation: u16) -> Vec<u8> {
+        let mut t = b"MM\0*\0\0\0\x08\0\x02".to_vec();
+        t.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1]);
+        t.extend_from_slice(&orientation.to_be_bytes());
+        t.extend_from_slice(&[0, 0]);
+        t.extend_from_slice(&[0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0x26]);
+        t.extend_from_slice(&[0, 0, 0, 0]);
+        t.extend_from_slice(b"GPS 51.5N SECRET PLACE");
+        t
+    }
+
+    /// Text, dates and camera data in an image are left out of every
+    /// output. What changes how it looks, such as the color profile and
+    /// the orientation, stays.
+    #[test]
+    fn image_metadata_is_stripped() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(png_chunk(b"IHDR", &[0, 0, 0, 40, 0, 0, 0, 20, 8, 2, 0, 0, 0]));
+        png.extend(png_chunk(b"iCCP", b"icc\0\0PROFILE"));
+        png.extend(png_chunk(b"tEXt", b"Author\0SECRET NAME"));
+        png.extend(png_chunk(b"zTXt", b"Comment\0\0SECRET"));
+        png.extend(png_chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0SECRET XMP"));
+        png.extend(png_chunk(b"tIME", &[7, 234, 12, 18, 1, 2, 3]));
+        png.extend(png_chunk(b"eXIf", &exif(6)));
+        png.extend(png_chunk(b"IDAT", b"pixels"));
+        png.extend(png_chunk(b"IEND", b""));
+        let a = image("a.png", png).unwrap();
+        let out = String::from_utf8_lossy(&a.bytes).into_owned();
+        assert!(!out.contains("SECRET") && !out.contains("tIME") && !out.contains("tEXt"), "{out:?}");
+        assert!(out.contains("PROFILE") && out.contains("pixels") && out.contains("IEND"), "{out:?}");
+        assert_eq!(orientation(&a.bytes[a.bytes.windows(4).position(|w| w == b"eXIf").unwrap() + 4..]), Some(6));
+        assert_eq!((a.width, a.height), (40.0, 20.0));
+        // Every chunk still has a good checksum.
+        let mut i = 8;
+        while i < a.bytes.len() {
+            let n = u32::from_be_bytes(a.bytes[i..i + 4].try_into().unwrap()) as usize;
+            let crc = u32::from_be_bytes(a.bytes[i + 8 + n..i + 12 + n].try_into().unwrap());
+            assert_eq!(crc32(&a.bytes[i + 4..i + 8 + n]), crc);
+            i += 12 + n;
+        }
+
+        let seg = |m: u8, data: &[u8]| {
+            let mut v = vec![0xff, m];
+            v.extend_from_slice(&((data.len() + 2) as u16).to_be_bytes());
+            v.extend_from_slice(data);
+            v
+        };
+        let mut jpg = vec![0xff, 0xd8];
+        jpg.extend(seg(0xe0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0"));
+        jpg.extend(seg(0xe1, &[b"Exif\0\0".as_slice(), &exif(8)].concat()));
+        jpg.extend(seg(0xe1, b"http://ns.adobe.com/xap/1.0/\0SECRET XMP"));
+        jpg.extend(seg(0xe2, b"ICC_PROFILE\0\x01\x01PROFILE"));
+        jpg.extend(seg(0xed, b"Photoshop 3.0\0SECRET IPTC"));
+        jpg.extend(seg(0xee, b"Adobe\0\x64\0\0\0\0\x01"));
+        jpg.extend(seg(0xfe, b"SECRET COMMENT"));
+        jpg.extend(seg(0xc0, &[8, 0, 20, 0, 40, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]));
+        jpg.extend(seg(0xda, &[3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0]));
+        jpg.extend_from_slice(b"\x12\x34SCAN\xff\x00DATA\xff\xd9");
+        let a = image("a.jpg", jpg).unwrap();
+        let out = String::from_utf8_lossy(&a.bytes).into_owned();
+        assert!(!out.contains("SECRET"), "{out:?}");
+        assert!(out.contains("JFIF") && out.contains("PROFILE") && out.contains("Adobe") && out.ends_with("SCAN\u{fffd}\0DATA\u{fffd}\u{fffd}"), "{out:?}");
+        let at = a.bytes.windows(6).position(|w| w == b"Exif\0\0").unwrap() + 6;
+        assert_eq!(orientation(&a.bytes[at..]), Some(8));
+        assert_eq!((a.width, a.height), (40.0, 20.0));
+        // Upright photos keep no EXIF at all.
+        let mut plain = vec![0xff, 0xd8];
+        plain.extend(seg(0xe1, &[b"Exif\0\0".as_slice(), &exif(1)].concat()));
+        plain.extend(seg(0xc0, &[8, 0, 20, 0, 40, 1, 1, 0x11, 0]));
+        plain.extend(seg(0xda, &[1, 1, 0, 0, 0x3f, 0]));
+        plain.extend_from_slice(b"\xff\xd9");
+        assert!(!image("p.jpg", plain).unwrap().bytes.windows(4).any(|w| w == b"Exif"));
     }
 
     #[test]
