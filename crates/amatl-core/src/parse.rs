@@ -870,7 +870,7 @@ impl<'a> Parser<'a> {
         // These values are drawn or read out as plain text.
         if matches!(name.as_str(), "chart" | "diagram" | "animation" | "figure") {
             let alt = name != "diagram";
-            for a in attrs.list.iter().filter(|a| matches!(a.key.as_str(), "title" | "x-label" | "y-label" | "unit" | "hline" | "vline") || alt && a.key == "alt") {
+            for a in attrs.list.iter().filter(|a| matches!(a.key.as_str(), "title" | "frame-title" | "x-label" | "y-label" | "unit" | "hline" | "vline") || alt && a.key == "alt") {
                 self.plain_only(&a.key, &a.value, a.span.clone());
             }
         }
@@ -918,7 +918,15 @@ impl<'a> Parser<'a> {
                 let mut cols = vec![];
                 for c in body {
                     match c {
-                        Raw::Fence { name, body, .. } if name == "column" => cols.push(self.blocks(body, depth + 1)),
+                        Raw::Fence { name, body, attrs, .. } if name == "column" => {
+                            for a in &attrs.list {
+                                self.diags.push(Diagnostic::error("N116", format!("`{}` is not an option of `column`", a.key)).at(a.span.clone()).help("a column takes no options; set widths with ratio= on columns"));
+                            }
+                            if let Some((_, at)) = &attrs.id {
+                                self.diags.push(Diagnostic::error("N116", "a column takes no label").at(at.clone()).help("put the label on the block inside the column"));
+                            }
+                            cols.push(self.blocks(body, depth + 1))
+                        }
                         Raw::Md(s) if self.text[s.clone()].trim().is_empty() => {}
                         other => {
                             let s = raw_span(other);
@@ -1492,7 +1500,17 @@ impl<'a> Parser<'a> {
         };
         let duration_ms = dur(self, "duration", 320);
         let hold_ms = dur(self, "hold", 2400);
-        let autoplay = attrs.get("autoplay") == Some("true");
+        let autoplay = match attrs.attr("autoplay") {
+            None => false,
+            Some(a) => match a.value.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    self.diags.push(Diagnostic::error("N155", "autoplay is true or false").at(a.span.clone()).help("write autoplay=true to play the frames on their own"));
+                    false
+                }
+            },
+        };
         let print = match attrs.attr("print") {
             None => PrintPolicy::All,
             Some(p) => match p.value.as_str() {
@@ -2253,6 +2271,24 @@ mod tests {
         // Indented under a list item it is still the item's own.
         let (d, _) = doc("---\nkind: deck\n---\n\n# First\n\n- a\n  ---\n");
         assert_eq!(d.slides.len(), 1);
+    }
+
+    /// Options that 0.2.0 took without a word: math in a frame title, any
+    /// option on a column, and an autoplay that is not true or false.
+    #[test]
+    fn every_option_is_checked() {
+        let chart = |o: &str| format!("::: chart {{type=scatter x=x y=y frame=t {o}}}\n|t|x|y|\n|---|---|---|\n|1|1|1|\n|2|2|3|\n:::\n");
+        let codes = |t: &str| doc(t).1.iter().map(|d| (d.code, t[d.span.clone().unwrap()].to_string())).collect::<Vec<_>>();
+        assert_eq!(codes(&chart("frame-title=\"Dose $x^2$ {}\"")), [("N125", "frame-title=\"Dose $x^2$ {}\"".to_string())]);
+        assert_eq!(codes(&chart("autoplay=tru")), [("N155", "autoplay=tru".to_string())]);
+        assert!(codes(&chart("autoplay=false")).is_empty());
+        assert!(codes(&chart("autoplay=true")).is_empty());
+        let t = "::::: animation {autoplay=yes}\n::: frame\nA\n:::\n::: frame\nB\n:::\n:::::\n";
+        assert_eq!(codes(t), [("N155", "autoplay=yes".to_string())]);
+        let t = ":::: columns\n::: column {unknown=true}\nLeft.\n:::\n::: column {#c:x}\nRight.\n:::\n::::\n";
+        let d = doc(t).1;
+        assert_eq!(d.iter().map(|d| (d.code, &t[d.span.clone().unwrap()])).collect::<Vec<_>>(), [("N116", "unknown=true"), ("N116", "#c:x")], "{d:?}");
+        assert!(d.iter().all(|d| d.help.is_some()), "{d:?}");
     }
 
     #[test]

@@ -351,7 +351,7 @@ spacing command such as `\\!` or `\\,`, or one of `{`, `}` and `|`. Write
 `\!`, `\,` and `\{` with one backslash.
 
 The `title` of a theorem or a callout and every `caption` may hold math and
-emphasis. Other text options, such as a chart's `title` and `y-label`, are
+emphasis. Other text options, such as a chart's `title`, `frame-title` and `y-label`, are
 plain text, and so are diagram labels and the `title` in the front matter.
 Math in one of those prints as typed. `amatl check` warns when it is
 plainly a formula, as in `$x^2$` or `$\alpha$`.
@@ -472,6 +472,7 @@ with `p = "Prior"` and use the name afterward. `direction` is `right` or
 ### Columns
 
 `:::: columns` holds `::: column` blocks. `ratio="2:1"` sets their widths.
+A column takes no options and no label (N116).
 
 ### Animation
 
@@ -497,7 +498,7 @@ one slide per frame.
 | `transition` | `fade` (default), `none`, `slide`, `highlight`, `morph` |
 | `duration` | time of one transition, such as `400ms` or `1s` |
 | `hold` | time each frame stays when playing, such as `2s` |
-| `autoplay` | `true` or `false` |
+| `autoplay` | `true` or `false`; any other value is an error (N155) |
 | `print` | `all` (default) or `final`, which prints only the last frame |
 | `title`, `caption` | text |
 
@@ -607,8 +608,8 @@ in the PDF and does nothing elsewhere.
 ## Decks
 
 In a deck, a line of `---` starts a new slide, even right after a line of
-text (where Markdown would make that text a heading). Outside a block, it
-is never a rule or a heading underline. The first `#` heading on a slide is
+text (where Markdown would make that text a heading). At the margin and
+outside a block, it is never a rule or a heading underline. The first `#` heading on a slide is
 its title. Choose a layout on that heading:
 
 ```markdown
