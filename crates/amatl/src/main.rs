@@ -24,7 +24,7 @@ enum Cmd {
         /// Folder to create. It must be empty or not exist yet.
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// What to start: paper, report, notes or deck.
+        /// What to start: paper, report, notes, deck, or explainer (a short web page with two animations).
         #[arg(long, default_value = "paper")]
         kind: Starter,
     },
@@ -43,6 +43,9 @@ enum Cmd {
         /// Treat warnings as errors.
         #[arg(long)]
         strict: bool,
+        /// Open the web page in the default browser after building.
+        #[arg(long)]
+        open: bool,
     },
     /// Check a document and report problems without writing anything.
     Check {
@@ -80,13 +83,14 @@ enum Starter {
     Report,
     Notes,
     Deck,
+    Explainer,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let r = match cli.cmd {
         Cmd::Init { dir, kind } => init(&dir, kind),
-        Cmd::Build { file, to, out, theme, strict } => build(&file, &to, out.as_deref(), theme.as_deref(), strict),
+        Cmd::Build { file, to, out, theme, strict, open } => build(&file, &to, out.as_deref(), theme.as_deref(), strict, open),
         Cmd::Check { file, strict } => check(&file, strict),
         Cmd::Preview { file, port, theme } => preview::serve(&file, port, theme),
         Cmd::Doctor => doctor(),
@@ -158,7 +162,10 @@ fn check(file: &Path, strict: bool) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, strict: bool) -> Result<ExitCode, String> {
+fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, strict: bool, open: bool) -> Result<ExitCode, String> {
+    if open && !to.is_empty() && !to.contains(&Format::Html) {
+        return Err("--open shows the web page; add html to --to".into());
+    }
     let t0 = Instant::now();
     let c = compile(file, theme)?;
     let formats: Vec<Format> = if to.is_empty() {
@@ -261,6 +268,11 @@ fn build(file: &Path, to: &[Format], out: Option<&Path>, theme: Option<&str>, st
         }
     }
     eprintln!("done in {:.1}s", t0.elapsed().as_secs_f64());
+    if open {
+        if let Some((p, _)) = written.iter().find(|(p, _)| p.extension().is_some_and(|e| e == "html")) {
+            open_in_browser(p);
+        }
+    }
     Ok(if stop { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
@@ -303,6 +315,38 @@ const NOTES: &str = include_str!("../templates/notes.md");
 const DECK: &str = include_str!("../templates/deck.md");
 const BIB: &str = include_str!("../templates/refs.bib");
 const DATA: &str = include_str!("../templates/data.csv");
+const EXPLAINER: &str = include_str!("../templates/explainer.md");
+
+/// Hand a built web page to the system's opener. The build has already
+/// succeeded, so a missing opener is a note, not an error. The opener is not
+/// waited for past a moment, since on some systems it runs the browser.
+fn open_in_browser(page: &Path) {
+    let page = std::path::absolute(page).unwrap_or_else(|_| page.to_path_buf());
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    let mut cmd = std::process::Command::new(opener);
+    cmd.arg(&page);
+    let failed = |why: String| eprintln!("note: could not open a browser ({why}); open {} yourself", page.display());
+    match cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        Err(e) => failed(e.to_string()),
+        Ok(mut child) => {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(2) {
+                match child.try_wait() {
+                    // explorer.exe exits with 1 even when it worked.
+                    Ok(Some(s)) if !s.success() && !cfg!(windows) => return failed(format!("the opener exited with {s}")),
+                    Ok(Some(_)) | Err(_) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                }
+            }
+        }
+    }
+}
 
 fn init(dir: &Path, kind: Starter) -> Result<ExitCode, String> {
     let (file, body) = match kind {
@@ -310,22 +354,49 @@ fn init(dir: &Path, kind: Starter) -> Result<ExitCode, String> {
         Starter::Report => ("report.md", REPORT),
         Starter::Notes => ("notes.md", NOTES),
         Starter::Deck => ("talk.md", DECK),
+        Starter::Explainer => ("explainer.md", EXPLAINER),
+    };
+    // The explainer keeps its data in the document, so it is one file.
+    let files: &[(&str, &str)] = match kind {
+        Starter::Explainer => &[(file, body)],
+        _ => &[(file, body), ("refs.bib", BIB), ("data.csv", DATA)],
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    for (n, b) in [(file, body), ("refs.bib", BIB), ("data.csv", DATA)] {
+    for &(n, b) in files {
         let p = dir.join(n);
         if p.exists() {
             return Err(format!("{} already exists; nothing was changed", p.display()));
         }
         let _ = b;
     }
-    for (n, b) in [(file, body), ("refs.bib", BIB), ("data.csv", DATA)] {
+    for &(n, b) in files {
         std::fs::write(dir.join(n), b).map_err(|e| format!("cannot write {n}: {e}"))?;
     }
-    let shown = dir.join(file);
-    eprintln!("created {}, refs.bib and data.csv in {}", file, dir.display());
-    eprintln!("next: amatl preview {}", shown.display());
+    let shown = shell_word(&dir.join(file).to_string_lossy());
+    let names: Vec<&str> = files.iter().map(|f| f.0).collect();
+    let list = match names.as_slice() {
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    eprintln!("created {list} in {}", dir.display());
+    eprintln!("next: amatl build {shown} --open");
+    eprintln!("then: amatl preview {shown} to see changes as you save");
     Ok(ExitCode::SUCCESS)
+}
+
+/// A path as it can be pasted into a shell.
+fn shell_word(s: &str) -> String {
+    if s.starts_with('-') {
+        return shell_word(&format!("./{s}"));
+    }
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:,@%=".contains(c) || (cfg!(windows) && c == '\\')) {
+        s.to_string()
+    } else if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 fn doctor() -> Result<ExitCode, String> {
