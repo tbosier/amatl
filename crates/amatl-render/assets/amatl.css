@@ -271,8 +271,10 @@ p img{vertical-align:middle;max-height:1.6em}
   .anim .frame{visibility:visible!important;opacity:1!important;transform:none!important;grid-area:auto!important;border-left:1px dashed var(--fold)!important;padding:0 .8rem!important}
   .anim[data-print=final] .frame:not(:last-child){display:none}
   .chart .art{display:none!important}.chart .a2{display:block!important}
+  .slide .chart .art{display:block!important}
+  .slide .anim .stage{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
   .pb{break-after:page}
-  .deck{display:block;padding:0;background:none}
+  .deck,.js .present{display:block!important;position:static!important;overflow:visible!important;padding:0;background:none}
   .slide{width:100%;box-shadow:none;break-after:page;display:block!important}
   .step{visibility:visible!important}
 }

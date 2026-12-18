@@ -27,6 +27,10 @@
 
     const coords = d => { const v = d.match(/-?[\d.]+/g).map(Number), p = []; for (let k = 0; k < v.length; k += 2) p.push([v[k], v[k + 1]]); return p; };
     const write = (p, z) => "M" + p.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2)).join("L") + z;
+    /* A path as its commands with the numbers taken out, so two paths with
+       the same commands can move one into the other number by number. */
+    const shape = d => d.replace(/-?[\d.]+/g, "#");
+    const fill = (tpl, from, to, t) => { let k = 0; const v = from.flatMap(([x, y], j) => [x + (to[j][0] - x) * t, y + (to[j][1] - y) * t]); return tpl.replace(/#/g, () => +v[k++].toFixed(3)); };
 
     /* Where marks are now: boxes and corners in screen pixels. */
     function poses(els) {
@@ -42,6 +46,12 @@
         if (svg ? !at.w : !box.width && !box.height) continue;
         const css = getComputedStyle(e);
         const q = { e, at, box, op: +css.opacity, fill: css.fill, text: e.localName === "text" };
+        // Other paths, alone or as the parts of a keyed group such as an
+        // arrow, keep their own corners, so an arrow that turns can turn.
+        const parts = e.localName === "path" ? [e] : e.localName === "g" ? [...e.children] : [];
+        if (parts.length && parts.every(c => c.localName === "path" && c.getAttribute("d"))) {
+          q.parts = parts.map(c => { const d = c.getAttribute("d"); return { e: c, d, tpl: shape(d), pts: coords(d).map(([x, y]) => [x * at.k + at.x, y * at.k + at.y]) }; });
+        }
         if (e.localName === "path" && /^(line|band):/.test(e.dataset.key)) {
           const run = live.find(l => l.e === e && l.ids);
           q.d = run ? run.d : e.getAttribute("d");
@@ -105,6 +115,13 @@
     function drawLines() {
       let more = false;
       for (const l of live) {
+        if (l.parts) {
+          const t = l.run.effect.getComputedTiming().progress;
+          if (t === null) { l.parts.forEach(c => c.e.setAttribute("d", c.d)); l.parts = null; continue; }
+          l.parts.forEach(c => c.e.setAttribute("d", fill(c.tpl, c.from, c.to, t)));
+          more = true;
+          continue;
+        }
         if (!l.ids) continue;
         const t = l.run.effect.getComputedTiming().progress;
         if (t === null) { l.e.setAttribute("d", l.d); l.ids = null; continue; }
@@ -116,7 +133,7 @@
     }
     function halt() {
       cancelAnimationFrame(raf);
-      for (const l of live) { l.run.cancel(); if (l.ids) l.e.setAttribute("d", l.d); }
+      for (const l of live) { l.run.cancel(); if (l.ids) l.e.setAttribute("d", l.d); if (l.parts) l.parts.forEach(c => c.e.setAttribute("d", c.d)); }
       live = [];
     }
 
@@ -132,6 +149,16 @@
         const m = pair(a, b);
         const from = local(m.from), to = local(m.to);
         if (from.some(([x, y], k) => Math.abs(x - to[k][0]) > 0.05 || Math.abs(y - to[k][1]) > 0.05)) Object.assign(l, { from, to, now: from, ids: m.ids, d: b.d });
+      } else if (a && a.parts && b.parts) {
+        // Same commands: move the corners. Otherwise the new mark fades in,
+        // since stretching a box cannot turn one shape into another.
+        const same = a.parts.length === b.parts.length && a.parts.every((c, k) => c.tpl === b.parts[k].tpl);
+        if (!same) { if (op === end) { p.opacity = 0; q.opacity = end; } }
+        else {
+          const local = c => c.map(([x, y]) => [(x - b.at.x) / b.at.k, (y - b.at.y) / b.at.k]);
+          const parts = b.parts.map((c, k) => ({ e: c.e, d: c.d, tpl: c.tpl, from: local(a.parts[k].pts), to: local(c.pts) }));
+          if (parts.some(c => c.from.some(([x, y], k) => Math.abs(x - c.to[k][0]) > 1e-3 || Math.abs(y - c.to[k][1]) > 1e-3))) l.parts = parts;
+        }
       } else if (a && b.e.localName === "rect") {
         // By its own size, so a bar can shrink to nothing.
         const A = a.box, B = b.box, g = b.e;
@@ -154,7 +181,7 @@
           q.transform = "none";
         }
       }
-      if (!l.ids && !Object.keys(p).length) return;
+      if (!l.ids && !l.parts && !Object.keys(p).length) return;
       l.run = b.e.animate([p, q], { duration: dur, easing: "cubic-bezier(.2,.7,.2,1)" });
       live.push(l);
     }
@@ -220,9 +247,29 @@
   const players = new Map();
   document.querySelectorAll("figure.anim").forEach(f => { const p = player(f); if (p) players.set(f, p); });
 
+  /* A link to a label inside an animation frame shows that frame, in
+     articles and decks alike. Frames inside frames open from the outside. */
+  const target = () => {
+    try { return location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null; } catch (_) { return null; }
+  };
+  function showTarget(t) {
+    const chain = [];
+    for (let fr = t.closest(".frame"); fr; fr = fr.parentNode.closest(".frame")) chain.unshift(fr);
+    for (const fr of chain) {
+      const fig = fr.closest("figure.anim"), p = fig && players.get(fig);
+      if (p) p.show([...fig.querySelectorAll(":scope > .stage > .frame")].indexOf(fr));
+    }
+    return chain.length > 0;
+  }
+
   /* Decks ---------------------------------------------------------------- */
   const deck = document.querySelector(".deck");
-  if (!deck) return;
+  if (!deck) {
+    const open = () => { const t = target(); if (t && showTarget(t)) t.scrollIntoView({ block: "center" }); };
+    window.addEventListener("hashchange", open);
+    open();
+    return;
+  }
   const slides = [...deck.querySelectorAll(":scope > .slide")];
   const notes = document.querySelector(".notes-panel");
   const toggle = document.querySelector(".deckbar .mode");
@@ -234,13 +281,10 @@
   const fromHash = () => {
     const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
     if (m) return [Math.min(slides.length, Math.max(1, +m[1])) - 1, +(m[2] || 0)];
-    let t = null;
-    try { t = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null; } catch (_) { t = null; }
+    const t = target();
     const k = t ? slides.indexOf(t.closest(".slide")) : -1;
     if (k < 0) return null;
-    // A target inside an animation frame: show that frame.
-    const fr = t.closest(".frame"), fig = fr && fr.closest("figure.anim"), p = fig && players.get(fig);
-    if (p) p.show([...fig.querySelectorAll(":scope > .stage > .frame")].indexOf(fr));
+    showTarget(t);
     return [k, steps(slides[k]).length];
   };
 
@@ -253,16 +297,24 @@
     if (location.hash !== h) history.replaceState(null, "", h);
     document.title = `${s + 1}/${slides.length} · ${deck.dataset.title}`;
   }
+  // The animations on slide k, or only those that appear with step l (0:
+  // the ones outside every reveal).
+  const anims = (k, l) => [...slides[k].querySelectorAll("figure.anim")]
+    .filter(f => players.has(f) && (l === undefined || (st => (st ? steps(slides[k]).indexOf(st) + 1 : 0))(f.parentNode.closest(".step")) === l))
+    .map(f => players.get(f));
+  const enter = (k, last) => anims(k).forEach(p => p.show(last ? p.n - 1 : 0));
   function go(d) {
     if (!deck.classList.contains("present")) return;
-    // Animation frames come first, as in the PDF and PowerPoint, where each
-    // frame is its own slide.
-    const fig = slides[s].querySelector("figure.anim");
-    const p = fig && players.get(fig);
-    if (p && (d > 0 ? p.i < p.n - 1 : p.i > 0)) { p.show(p.i + d); return; }
+    // Steps and animations go in reading order. The animations that are in
+    // view step together, as in PowerPoint, where frame k of a slide shows
+    // frame k of each animation, or the last frame of a shorter one. An
+    // animation inside a reveal plays once that reveal has appeared.
+    const ps = anims(s, step);
+    const at = Math.max(0, ...ps.map(p => p.i)), end = Math.max(0, ...ps.map(p => p.n - 1));
+    if (d > 0 ? at < end : at > 0) { ps.forEach(p => p.show(Math.min(at + d, p.n - 1))); return; }
     const k = steps(slides[s]).length;
-    if (d > 0) { if (step < k) { step++; render(true); return; } if (s < slides.length - 1) { s++; step = 0; render(false); } }
-    else { if (step > 0) { step--; render(false); return; } if (s > 0) { s--; step = steps(slides[s]).length; const f = slides[s].querySelector("figure.anim"), q = f && players.get(f); if (q) q.show(q.n - 1); render(false); } }
+    if (d > 0) { if (step < k) { step++; render(true); return; } if (s < slides.length - 1) { s++; step = 0; enter(s, false); render(false); } }
+    else { if (step > 0) { step--; render(false); return; } if (s > 0) { s--; step = steps(slides[s]).length; enter(s, true); render(false); } }
   }
   function mode(present) {
     deck.classList.toggle("present", present);
@@ -278,8 +330,8 @@
     const k = e.key;
     if (["ArrowRight", "PageDown", " ", "Enter"].includes(k) && !e.target.closest("button,summary,a")) { go(1); e.preventDefault(); }
     else if (["ArrowLeft", "PageUp", "Backspace"].includes(k)) { go(-1); e.preventDefault(); }
-    else if (k === "Home") { s = 0; step = 0; render(false); }
-    else if (k === "End") { s = slides.length - 1; step = steps(slides[s]).length; render(false); }
+    else if (k === "Home") { s = 0; step = 0; enter(s, false); render(false); }
+    else if (k === "End") { s = slides.length - 1; step = steps(slides[s]).length; enter(s, true); render(false); }
     else if (k === "n" || k === "N") notesBtn?.click();
     else if (k === "Escape") mode(false);
     else if (k === "f" || k === "F") { if (!document.fullscreenElement) root.requestFullscreen?.(); else document.exitFullscreen?.(); }

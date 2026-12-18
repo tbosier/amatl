@@ -227,7 +227,9 @@ the label stays where you put it and the PDF build warns with N303. Put the
 label on the outer side of its arrow with a `'`, as in `"g"'`.
 
 Objects and arrows that appear in two frames of an animation move between
-them with `transition=morph`. An object written twice, such as two cells
+them with `transition=morph`. An arrow that changes direction turns as it
+moves. An arrow that changes kind, such as a straight one that becomes
+curved, fades in instead. An object written twice, such as two cells
 holding $A$, is matched in reading order. A diagram has at most 30 rows, 30 columns and
 200 arrows.
 
@@ -597,7 +599,12 @@ their titles.
 ### Reveal and notes (decks)
 
 `::: reveal` content appears on the next step: an arrow key, space or a
-swipe in the web deck, a click in PowerPoint. `::: notes` holds speaker
+swipe in the web deck, a click in PowerPoint. In the web deck the arrow
+keys also step the animations on a slide, in reading order: the
+animations in view step together, frame by frame, before the next reveal
+appears, and an animation inside a reveal plays after the reveal appears.
+A shorter animation stays on its last frame while a longer one goes on,
+as in PowerPoint. `::: notes` holds speaker
 notes, which show in the web deck's notes panel and in PowerPoint's notes.
 
 **Speaker notes travel inside the file.** Anyone you send the web page or
