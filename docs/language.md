@@ -435,7 +435,7 @@ holds something private.
 | `title`, `x-label`, `y-label`, `unit` | labels |
 | `y-min`, `y-max` | fix the axis, or the color range of a heatmap; a y axis that does not start at zero says so |
 | `x-min`, `x-max` | fix the x axis of a line or scatter chart of numbers. Give every frame of an animation the same range and the scale holds still |
-| `highlight` | series or categories to draw in color while the rest go gray |
+| `highlight` | series or categories to draw in color while the rest go gray. Name only categories and every series keeps its own color in them |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
 | `values` | `true` or `false`: label bars with their values. A label is left off where it does not fit, and stacked bars and bars with intervals are never labeled. Unset, bars are labeled when there are few of them |
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
@@ -444,9 +444,17 @@ holds something private.
 | `frame`, `id`, `frame-title` | turn one table into an animated chart (see [An animated chart from one table](#an-animated-chart-from-one-table)) |
 
 A line joins the rows that have values, in the order they appear in the
-file, and an empty or `NA` cell breaks it. A series with no empty cells is
-sorted by x first. A series with empty cells is drawn in file order, and
-its values must already run in x order, since sorting would move the gaps.
+file, and an empty or `NA` cell breaks it. A category that has no row for a
+series, or no row in one frame of an animation, does not break it. A series
+with no empty cells is sorted by x first. A series with empty cells is
+drawn in file order, and its values must already run in x order, since
+sorting would move the gaps. A point with no neighbor on its line gets a
+dot, and its interval a band as wide as the dot.
+
+Values, and the numbers in `y-min`, `y-max`, `x-min`, `x-max` and `hline`,
+must lie between -1e300 and 1e300. A larger one is error N146, since the
+axis could not measure the distance between two values. Divide the column
+by a power of ten and name the scale with `unit=`.
 
 Use `dot` with `low` and `high` for estimates with intervals. A bar implies
 a precise quantity, so do not use bars for estimates.

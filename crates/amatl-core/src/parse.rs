@@ -1309,6 +1309,13 @@ impl<'a> Parser<'a> {
             }
         }
         let at = attrs.span.clone();
+        if let Some((what, v)) = chart::too_large(&spec, &grid) {
+            let d = Diagnostic::error("N146", format!("{what} is {v}, too large to draw"))
+                .at(at)
+                .help("chart values stay between -1e300 and 1e300; divide the column by a power of ten and name the scale with unit=");
+            self.diags.push(d);
+            return None;
+        }
         if let Some(f) = attrs.attr("frame") {
             return self.framed_chart(attrs, f.value.clone(), spec, grid, caption, span);
         }

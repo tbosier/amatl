@@ -186,6 +186,36 @@ fn civil(days: f64) -> (i64, i64, i64) {
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Check the data against the spec. Errors are sentences for the author.
+/// The largest value a chart draws. The distance between two values must
+/// fit in a float, so the axis can be measured.
+pub const MAX_VALUE: f64 = 1e300;
+
+/// The first value too large to draw: the option or the column and row that
+/// holds it, and its text. Columns not named are checked too when y is not.
+pub fn too_large(spec: &ChartSpec, grid: &Grid) -> Option<(String, String)> {
+    let big = |v: f64| v.abs() > MAX_VALUE;
+    for (k, v) in [("x-min", spec.x_min), ("x-max", spec.x_max), ("y-min", spec.y_min), ("y-max", spec.y_max)] {
+        if v.is_some_and(big) {
+            return Some((k.into(), fmt(v.unwrap())));
+        }
+    }
+    if let Some((v, _)) = spec.hline.iter().find(|(v, _)| big(*v)) {
+        return Some(("hline".into(), fmt(*v)));
+    }
+    let named = |c: &String| *c == spec.x || spec.y.contains(c) || spec.low.as_ref() == Some(c) || spec.high.as_ref() == Some(c);
+    for (i, c) in grid.cols.iter().enumerate() {
+        if !spec.y.is_empty() && !named(c) {
+            continue;
+        }
+        for (r, row) in grid.rows.iter().enumerate() {
+            if row.get(i).and_then(|v| number(v)).is_some_and(big) {
+                return Some((format!("row {} of `{c}`", r + 1), row[i].clone()));
+            }
+        }
+    }
+    None
+}
+
 pub fn build(spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     let rows: Vec<usize> = (0..grid.rows.len()).collect();
     let mut c = assemble(spec, &grid, &rows)?;
@@ -365,7 +395,23 @@ pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Resu
                 }
                 *slot = Some(*p);
             }
-            s.pts = slots;
+            if spec.ty == ChartType::Line {
+                // Only an empty cell breaks a line. A category with no row
+                // for this series, here or in this frame, is left out, so
+                // the line joins the rows around it.
+                let yi = col(spec.series.as_ref().map_or(&s.name, |_| &spec.y[0]))?;
+                let si = spec.series.as_deref().map(col).transpose()?;
+                let mut empty = vec![false; cats.len()];
+                for &row in rows {
+                    let r = &grid.rows[row];
+                    if si.is_none_or(|c| r[c] == s.name) && (r[yi].is_empty() || r[yi] == "NA") {
+                        empty[xval(row) as usize] = true;
+                    }
+                }
+                s.pts = slots.into_iter().zip(empty).filter(|(p, e)| p.is_some() || *e).map(|(p, _)| p).collect();
+            } else {
+                s.pts = slots;
+            }
         }
     } else if spec.ty == ChartType::Line {
         for s in &mut series {
@@ -476,39 +522,70 @@ fn trim(s: &str, neg: bool, strip: bool) -> String {
     out
 }
 
-fn tick_label(v: f64, step: f64, compact: bool) -> String {
-    if compact {
-        let (d, u) = if v.abs() >= 1e9 {
-            (1e9, "B")
-        } else if v.abs() >= 1e6 {
-            (1e6, "M")
-        } else if v.abs() >= 1e3 {
-            (1e3, "K")
-        } else {
-            (1.0, "")
-        };
-        return format!("{}{u}", fmt(v / d));
+/// The unit a compact label divides by.
+fn unit(v: f64) -> (f64, &'static str) {
+    if v.abs() >= 1e9 {
+        (1e9, "B")
+    } else if v.abs() >= 1e6 {
+        (1e6, "M")
+    } else if v.abs() >= 1e3 {
+        (1e3, "K")
+    } else {
+        (1.0, "")
     }
-    // As many decimals as the step needs: a step of 0.25 prints 0.25, not 0.2.
-    // The scaled step must be a whole number of at least 1: a step of 1e-7
-    // is not "0" at zero decimals.
-    let dec = (0..=20)
+}
+
+/// As many decimals as the step needs: a step of 0.25 prints 0.25, not 0.2.
+/// The scaled step must be a whole number of at least 1: a step of 1e-7
+/// is not "0" at zero decimals.
+fn decimals(step: f64) -> usize {
+    (0..=20)
         .find(|k| {
             let s = step * 10f64.powi(*k);
             s.round() >= 1.0 && (s - s.round()).abs() < 1e-6 * s
         })
-        .unwrap_or(20) as usize;
-    trim(&format!("{:.*}", dec, v.abs()), v < 0.0, false)
+        .unwrap_or(20) as usize
 }
 
+/// Whether ticks this far from zero read better as 125K than as 125,000.
+/// Not when the step is too fine for the short form: ticks 1 apart at
+/// 125,000 would need 125.101K, and with fewer decimals all read 125K.
+fn short_ticks(ticks: &[f64], step: f64) -> bool {
+    let big = ticks.iter().map(|t| t.abs()).fold(0.0, f64::max);
+    big >= 10_000.0 && decimals(step / unit(big).0) <= 2
+}
+
+fn tick_label(v: f64, step: f64, compact: bool) -> String {
+    if compact {
+        let (d, u) = unit(v);
+        // Ticks are whole steps, so the step's decimals show every tick
+        // exactly; trailing zeros go, so 1.0M is 1M.
+        let dec = decimals(step / d).min(20);
+        return format!("{}{u}", trim(&format!("{:.*}", dec, (v / d).abs()), v < 0.0, true));
+    }
+    trim(&format!("{:.*}", decimals(step), v.abs()), v < 0.0, false)
+}
+
+/// Round values from `lo` to `hi`: always at least two, at most 41.
 fn ticks(lo: f64, hi: f64, want: usize) -> (Vec<f64>, f64) {
-    let span = (hi - lo).max(1e-12);
+    let (lo, hi) = if lo.is_finite() && hi.is_finite() { (lo.min(hi), lo.max(hi)) } else { (0.0, 1.0) };
+    // Far from zero a step must still change the value: a range of 0 at
+    // 1.7 billion would give a step that adds nothing.
+    let span = (hi - lo).max(lo.abs().max(hi.abs()) * 1e-9).max(1e-12);
     let raw = span / want.max(1) as f64;
     let mag = 10f64.powf(raw.log10().floor());
     let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw * 0.999).unwrap_or(mag * 10.0);
-    let a = (lo / step).floor() as i64;
-    let b = (hi / step).ceil() as i64;
-    ((a..=b.min(a + 40)).map(|i| i as f64 * step).collect(), step)
+    // Counted in floats: a ratio past the range of an integer must not wrap.
+    let a = (lo / step).floor();
+    let b = (hi / step).ceil().max(a + 1.0);
+    let n = (b - a).min(40.0) as usize;
+    let mut t: Vec<f64> = (0..=n).map(|i| (a + i as f64) * step).collect();
+    t.dedup();
+    if t.len() < 2 {
+        // The numbers are too large for the step to show: use the ends.
+        t = vec![lo, if hi > lo { hi } else { lo + lo.abs().max(1.0) }];
+    }
+    (t, step)
 }
 
 impl Chart {
@@ -568,12 +645,28 @@ impl Chart {
         (0..self.cats.len()).map(|c| series.iter().filter_map(|x| x.pts.get(c).copied().flatten()).map(|p| p.y).sum())
     }
 
+    /// Whether `highlight` names a series. When it names only categories,
+    /// every series keeps its color and the other categories go gray.
+    fn picks_series(&self) -> bool {
+        self.series.iter().any(|s| self.spec.highlight.contains(&s.name))
+    }
+
     fn lit(&self, i: usize) -> bool {
-        self.spec.highlight.is_empty() || self.series.len() == 1 || self.spec.highlight.contains(&self.series[i].name)
+        !self.picks_series() || self.series.len() == 1 || self.spec.highlight.contains(&self.series[i].name)
+    }
+
+    /// The color of a mark that is lit because its category is named in
+    /// `highlight`, not its series: the series' own color.
+    fn lit_paint(&self, i: usize) -> Paint {
+        if self.spec.highlight.contains(&self.series[i].name) {
+            self.paint(i)
+        } else {
+            Paint::Series(i.min(4) as u8)
+        }
     }
 
     fn paint(&self, i: usize) -> Paint {
-        if self.spec.highlight.is_empty() {
+        if !self.picks_series() {
             return Paint::Series(i.min(4) as u8);
         }
         match self.spec.highlight.iter().position(|h| *h == self.series[i].name) {
@@ -684,7 +777,7 @@ impl Chart {
         } else {
             hi = *yt.last().unwrap();
         }
-        let compact = yt.iter().any(|t| t.abs() >= 10_000.0);
+        let compact = short_ticks(&yt, step);
         let labels: Vec<String> = yt.iter().map(|t| tick_label(*t, step, compact)).collect();
         let note = if !bars && lo > 0.0 { format!("axis starts at {}", fmt(lo)) } else { String::new() };
         let mut top = self.header(s, size, &note);
@@ -737,6 +830,11 @@ impl Chart {
                 let mut a = pts().map(|p| p.x).fold(f64::MAX, f64::min);
                 let mut b = pts().map(|p| p.x).fold(f64::MIN, f64::max);
                 if spec.ty == ChartType::Scatter {
+                    if b <= a {
+                        // Every point at one x: center them.
+                        let pad = a.abs().max(1.0) * 0.1;
+                        (a, b) = (a - pad, b + pad);
+                    }
                     let (t, _) = ticks(a, b, 6);
                     a = t[0];
                     b = *t.last().unwrap();
@@ -798,7 +896,7 @@ impl Chart {
                 let want = (((pr - pl) / (size * 6.5)) as usize).clamp(2, 9);
                 let (t, st) = ticks(xlo, xhi, want);
                 let year = xlo >= 1500.0 && xhi <= 2200.0 && st >= 1.0;
-                let compact = !year && t.iter().any(|t| t.abs() >= 10_000.0);
+                let compact = !year && short_ticks(&t, st);
                 for v in t.iter().filter(|v| **v >= xlo - st * 1e-6 && **v <= xhi + st * 1e-6) {
                     let l = if year { format!("{v}") } else { tick_label(*v, st, compact) };
                     tick(s, sx(*v), &l);
@@ -878,7 +976,7 @@ impl Chart {
                         let paint = if !lit {
                             Paint::Line
                         } else if multi {
-                            self.paint(i)
+                            self.lit_paint(i)
                         } else {
                             Paint::Series(0)
                         };
@@ -909,17 +1007,27 @@ impl Chart {
                 if spec.low.is_some() {
                     for (i, se) in self.series.iter().enumerate() {
                         for (r, run) in runs(&se.pts).iter().enumerate() {
+                            // A point with no neighbor has a band of no width,
+                            // which draws nothing: give it the width of its dot.
+                            let half = if run.len() == 1 { (size / 6.0).max(1.1) * 1.8 } else { 0.0 };
+                            let ends = |p: &Pt| if run.len() == 1 { vec![sx(p.x) - half, sx(p.x) + half] } else { vec![sx(p.x)] };
                             let mut path = vec![];
-                            for (k, p) in run.iter().enumerate() {
-                                path.push(if k == 0 { Seg::M(sx(p.x), sy(p.hi)) } else { Seg::L(sx(p.x), sy(p.hi)) });
+                            for p in run {
+                                for x in ends(p) {
+                                    path.push(if path.is_empty() { Seg::M(x, sy(p.hi)) } else { Seg::L(x, sy(p.hi)) });
+                                }
                             }
                             for p in run.iter().rev() {
-                                path.push(Seg::L(sx(p.x), sy(p.lo)));
+                                for x in ends(p).into_iter().rev() {
+                                    path.push(Seg::L(x, sy(p.lo)));
+                                }
                             }
                             path.push(Seg::Z);
                             let it = s.push(Shape::Path(path)).fill(self.paint(i)).opacity(0.18).key(format!("band:{}:{r}", se.name));
                             if framed {
-                                let (hi, lo) = (run.iter().map(|p| corner(p) * 2), run.iter().rev().map(|p| corner(p) * 2 + 1));
+                                let n = if run.len() == 1 { 2 } else { 1 };
+                                let hi = run.iter().flat_map(|p| std::iter::repeat_n(corner(p) * 2, n));
+                                let lo = run.iter().rev().flat_map(|p| std::iter::repeat_n(corner(p) * 2 + 1, n));
                                 it.corners = hi.chain(lo).collect();
                             }
                         }
@@ -1032,7 +1140,7 @@ impl Chart {
         let pl = label_w + size * 0.9;
         let pr = s.w - size * 2.6;
         let sx = |v: f64| pl + (v - lo) / (hi - lo) * (pr - pl);
-        let compact = xt.iter().any(|t| t.abs() >= 10_000.0);
+        let compact = short_ticks(&xt, step);
         for t in xt.iter().filter(|t| **t >= lo - 1e-9 && **t <= hi + 1e-9) {
             let l = tick_label(*t, step, compact);
             s.line(sx(*t), top, sx(*t), bottom, if *t == 0.0 { Paint::Muted } else { Paint::Line }, 0.75)
@@ -1067,7 +1175,7 @@ impl Chart {
                 let paint = match (lit, dots, multi) {
                     (false, true, _) => Paint::Muted,
                     (false, false, _) => Paint::Line,
-                    (true, _, true) => self.paint(i),
+                    (true, _, true) => self.lit_paint(i),
                     (true, _, false) => Paint::Series(0),
                 };
                 let iv = if p.lo < p.hi { format!(" ({} to {})", fmt(p.lo), fmt(p.hi)) } else { String::new() };
