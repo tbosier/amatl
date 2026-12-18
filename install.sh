@@ -68,7 +68,11 @@ amatl_fetch() { # url file
     # shellcheck disable=SC2086 # CURL_PROTO is two words or none
     curl $CURL_PROTO -fsSL -o "$2" "$1" || return 1
   elif amatl_have wget; then
-    [ -z "$CURL_PROTO" ] || case "$1" in https://*) ;; *) return 1 ;; esac
+    # wget follows a redirect to plain HTTP and cannot be told not to, so
+    # it is used only for a mirror the user chose.
+    [ -z "$CURL_PROTO" ] || amatl_fail "this needs curl to download over HTTPS only; wget cannot refuse a redirect to HTTP." \
+      "Install curl and run this again, or download the archive yourself from $REPO/releases" \
+      "Nothing was installed."
     wget -q -O "$2" "$1" || return 1
   else
     amatl_fail "this needs curl or wget, and neither was found."

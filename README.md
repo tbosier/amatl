@@ -91,6 +91,8 @@ comes from the same release, so it cannot vouch for the release itself. It does 
 `sudo` and does not edit your shell profile. If `~/.local/bin` is not on
 your `PATH`, it prints the line to add. To install somewhere else, set
 `AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.0`.
+The script needs `curl`. It will not download from GitHub with `wget`,
+which cannot refuse a redirect to plain HTTP.
 
 To install by hand, download the archive for your system from the
 [releases page](https://github.com/tbosier/amatl/releases), with

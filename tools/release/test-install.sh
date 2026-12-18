@@ -126,6 +126,27 @@ else
   pass "refuses a malformed AMATL_VERSION"
 fi
 
+# wget cannot be held to HTTPS across redirects, so without a mirror the
+# installer refuses it and says to use curl, before downloading anything.
+mkdir -p "$T/nocurl"
+for c in uname sysctl mktemp rm rmdir tar cut awk mkdir mv cp cat chmod sed shasum sha256sum gzip; do
+  p=$(command -v "$c") && ln -sf "$p" "$T/nocurl/$c"
+done
+printf '#!/bin/sh\necho wget >>"%s/wget-called"\nexit 0\n' "$T" >"$T/nocurl/wget"
+chmod 755 "$T/nocurl/wget"
+if env PATH="$T/nocurl" AMATL_INSTALL_DIR="$T/w" HOME="$T/home" /bin/sh "$installer" >"$T/out" 2>&1; then
+  fail "refuses wget for HTTPS downloads"; cat "$T/out"
+elif [ -e "$T/wget-called" ] || ! grep -q "curl" "$T/out"; then
+  fail "refuses wget for HTTPS downloads"; cat "$T/out"
+else
+  pass "refuses wget for HTTPS downloads"
+fi
+if env PATH="$T/nocurl" AMATL_DOWNLOAD_URL="file://$T/good" AMATL_INSTALL_DIR="$T/w" HOME="$T/home" /bin/sh "$installer" >"$T/out" 2>&1; :; [ -e "$T/wget-called" ]; then
+  pass "still uses wget for a mirror"
+else
+  fail "still uses wget for a mirror"; cat "$T/out"
+fi
+
 # A download cut off at any point after the first line, and before the
 # closing brace, must run no command and must not exit 0. Every command it could reach is a stub that logs.
 mkdir -p "$T/stubs"
