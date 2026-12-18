@@ -262,7 +262,8 @@ Then `$\cl U \subseteq \set{x \mid x \in \N}$` works wherever math does:
 text, equations, headings, captions, theorem titles and tables.
 
 `#1` to `#9` stand for arguments, and the highest one says how many the
-command takes. Put any definition with an argument in single quotes, because
+command takes. A lower one may go unused, so `\second: '#2'` takes two and
+keeps the second. Put any definition with an argument in single quotes, because
 YAML reads a space and then `#` as a comment. A definition that starts with
 `{`, `[` or `|` needs them too. Inside single quotes everything is literal,
 except that a quote mark is written twice: `'#1'''` is f prime. Avoid double
@@ -290,6 +291,9 @@ is an error.
   `2^\kk` raises all of it.
 - Defining a name that Amatl already knows is an error. To replace a command
   on purpose, use `\renewcommand`.
+- Inside a diagram, `\arrow`, `\ar` and the short forms such as `\rar`
+  always draw arrows, as in LaTeX. A macro with one of those names applies
+  only outside diagrams.
 - A macro that uses itself is an error. So is a formula that expands past
   16 KB, or a document whose macros put more than 4 MB through expansion.
 - An error inside a macro points at the place where you used it and names

@@ -158,6 +158,12 @@ fn arity(cmd: &str) -> usize {
     }
 }
 
+/// True when the text so far has opened a diagram and not closed it.
+fn in_diagram(text: &str) -> bool {
+    let open = text.rfind(super::cd::BEGIN);
+    open.is_some() && open > text.rfind(super::cd::END)
+}
+
 fn takes_option(cmd: &str) -> bool {
     cmd == "sqrt" || cmd == "inferrule" || cmd.starts_with('x') && cmd.ends_with("arrow") || cmd == "xmapsto"
 }
@@ -234,7 +240,10 @@ impl Macros {
         let mut out = Out::default();
         let mut work = 0;
         while let Some(t) = input.pop() {
-            let Some((name, m)) = t.name().and_then(|n| self.map.get_key_value(n)) else {
+            // Inside a diagram its arrow commands keep their meaning, as in
+            // LaTeX, where tikzcd defines them for the diagram only.
+            let arrow = t.name().is_some_and(|n| super::cd::arrow_command(n).is_some()) && in_diagram(&out.text);
+            let Some((name, m)) = t.name().filter(|_| !arrow).and_then(|n| self.map.get_key_value(n)) else {
                 out.push(t);
                 if out.text.len() > MAX_LEN {
                     return Err(t.err("the macros expand this formula past 16 KB".into(), None));

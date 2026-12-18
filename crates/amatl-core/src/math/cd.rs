@@ -100,8 +100,8 @@ pub enum LabelBody {
 type R<T> = Result<T, MathError>;
 type ParseMath<'a> = &'a dyn Fn(&str) -> R<Math>;
 
-const BEGIN: &str = "\\begin{tikzcd}";
-const END: &str = "\\end{tikzcd}";
+pub(super) const BEGIN: &str = "\\begin{tikzcd}";
+pub(super) const END: &str = "\\end{tikzcd}";
 
 const OPTIONS: &[&str] = &[
     "dashed", "dotted", "hook", "hook'", "two heads", "tail", "equal", "equals", "Rightarrow", "Leftarrow",
@@ -684,7 +684,7 @@ fn squeeze(s: &str) -> String {
 }
 
 /// `arrow` and `ar` have no direction of their own; `rar`, `drar` do.
-fn arrow_command(cmd: &str) -> Option<&str> {
+pub(super) fn arrow_command(cmd: &str) -> Option<&str> {
     if cmd == "arrow" {
         return Some("");
     }

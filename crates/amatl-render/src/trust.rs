@@ -354,3 +354,19 @@ fn doubled_backslashes_from_before_are_called_out() {
     // A row break before a space or a length is the new meaning, and quiet.
     clean("::: note {title=\"$\\begin{aligned} a \\\\ b \\\\[2pt] c\\end{aligned}$\"}\nN\n:::\n", &[]);
 }
+
+/// A macro named like a diagram command applies outside diagrams only, as in
+/// LaTeX: inside one, `\ar` and `\rar` still draw arrows.
+#[test]
+fn macros_do_not_replace_diagram_arrows() {
+    let cd = "$$\n\\begin{tikzcd}A \\ar[r] & B \\rar & C\\end{tikzcd}\n$$\n";
+    let plain = clean(cd, &[]);
+    for front in ["macros: |\n  \\providecommand{\\ar}{\\alpha}\n  \\providecommand{\\rar}{\\to}", "macros:\n  \\ar: \\alpha\n  \\rar: \\to"] {
+        let doc = clean(&format!("---\n{front}\n---\n\n{cd}"), &[]);
+        assert_eq!(crate::html::render(&doc), crate::html::render(&plain), "{front}");
+        assert_eq!(crate::pdf::source(&doc).0, crate::pdf::source(&plain).0, "{front}");
+        // Outside a diagram the macro is the author's.
+        let doc = clean(&format!("---\n{front}\n---\n\n$\\ar$\n"), &[]);
+        assert!(crate::html::render(&doc).contains("\u{3b1}"), "{front}");
+    }
+}
