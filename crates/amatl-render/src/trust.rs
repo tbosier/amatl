@@ -410,7 +410,9 @@ fn a_source_cited_only_in_notes_is_not_listed() {
         for (name, text) in outputs(&doc) {
             assert!(!text.contains("Secret Essay"), "{style} {name}");
         }
-        assert!(format!("{:?}", doc.slides[0].notes).contains("1763") || style == "numeric", "{style}");
+        // The notes still show the citation itself.
+        let notes = format!("{:?}", doc.slides[0].notes);
+        assert!(if style == "numeric" { notes.contains("[1]") } else { notes.contains("Bayes") }, "{style}: {notes}");
         // With a public citation the list holds only that one.
         let doc = clean(&format!("{head}See [@gelman2013].\n\n::: notes\nPrivate [@bayes1763].\n:::\n"), BIB);
         assert_eq!(doc.slides.len(), 2, "{style}");
@@ -418,9 +420,13 @@ fn a_source_cited_only_in_notes_is_not_listed() {
             assert!(!text.contains("Secret Essay"), "{style} {name}");
         }
         assert!(outputs(&doc)[0].1.contains("Public Book"), "{style}");
-        // Numbers on the slides run 1, 2, ... in the order of the list.
+        // Numbers on the slides run 1, 2, ... in the order of the list, even
+        // when the notes cite first.
         if style == "numeric" {
-            assert!(format!("{:?}", doc.slides[0].blocks).contains("[1]"), "{:?}", doc.slides[0].blocks);
+            let doc = clean(&format!("{head}A\n\n::: notes\nPrivate [@bayes1763].\n:::\n\n---\n\n# Second\n\nSee [@gelman2013].\n"), BIB);
+            let public = format!("{:?}", doc.slides[1].blocks);
+            assert!(public.contains("[1]"), "{public}");
+            assert!(format!("{:?}", doc.slides[0].notes).contains("[2]"), "{:?}", doc.slides[0].notes);
         }
     }
 }
