@@ -351,6 +351,8 @@ fn doubled_backslashes_from_before_are_called_out() {
     let t = "::: note {title=\"$\\\\{x\\\\}$\"}\nN\n:::\n";
     let (_, diags) = compile(t, &[]);
     assert_eq!(pointed(t, &diags).into_iter().filter(|d| d.0 == "N127").collect::<Vec<_>>(), [("N127", "\\\\{"), ("N127", "\\\\}")], "{diags:?}");
+    // In a code span it is text, and quiet.
+    clean("::: note {title=\"Example `\\\\,` and `\\\\alpha`\"}\nN\n:::\n", &[]);
     // A row break before a space or a length is the new meaning, and quiet.
     clean("::: note {title=\"$\\begin{aligned} a \\\\ b \\\\[2pt] c\\end{aligned}$\"}\nN\n:::\n", &[]);
 }

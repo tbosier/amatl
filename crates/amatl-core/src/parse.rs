@@ -460,6 +460,15 @@ impl<'a> Parser<'a> {
             // At the margin it starts a slide even right after text, where
             // Markdown would make the text a heading.
             if self.deck && depth == 0 && trimmed == "---" && (prev_blank || line.trim_end() == "---") {
+                if !prev_blank {
+                    // Markdown, and Amatl before 0.2.0, read this as a heading
+                    // underline.
+                    self.diags.push(
+                        Diagnostic::warning("N168", "this `---` starts a new slide, so the line above it is not a heading")
+                            .at(pos..pos + 3)
+                            .help("leave a blank line before --- to keep the slide break quiet; for a heading, write # in front of it"),
+                    );
+                }
                 flush(&mut out, md_start, pos);
                 out.push(Raw::Break(pos..pos + line.trim_end().len()));
                 pos = end;
@@ -1003,7 +1012,19 @@ impl<'a> Parser<'a> {
         // Before, `\\` was the way to keep a backslash, as in `$\\alpha$`.
         // Now it is a TeX row break, so say so where it cannot be one.
         let b = a.md.as_bytes();
+        // Inside a code span the text is shown as typed and has no TeX.
+        let mut in_code = vec![false; b.len()];
+        let mut open = false;
+        for (k, c) in b.iter().enumerate() {
+            if *c == b'`' {
+                open = !open;
+            }
+            in_code[k] = open;
+        }
         for k in 0..b.len().saturating_sub(2) {
+            if in_code[k] {
+                continue;
+            }
             // A letter, `%`, a spacing command such as `\!` or `\,`, or an
             // escaped brace or bar: each read differently before.
             let was_command = b[k + 2].is_ascii_alphabetic() || b"%!,;:>{}|".contains(&b[k + 2]);
@@ -2288,7 +2309,8 @@ mod tests {
     #[test]
     fn a_rule_right_after_text_starts_a_slide() {
         let (d, diags) = doc("---\nkind: deck\n---\n\n# First\n\nVisible\n---\n# Second\n\nSecond body\n");
-        assert!(diags.is_empty(), "{diags:?}");
+        // Before 0.2.0 this was a heading, so it is said out loud.
+        assert_eq!(diags.iter().map(|d| (d.code, d.span.clone().unwrap())).collect::<Vec<_>>(), [("N168", 37..40)], "{diags:?}");
         assert_eq!(d.slides.len(), 2, "{:?}", d.slides);
         assert_eq!(d.slides[1].title, vec![Inline::Text("Second".into())]);
         assert!(matches!(&d.slides[0].blocks[..], [Block { kind: BlockKind::Para(_), .. }]), "{:?}", d.slides[0].blocks);

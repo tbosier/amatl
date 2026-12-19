@@ -344,8 +344,9 @@ Right.
 ::::
 ```
 
-Blocks, lists, quotes and emphasis together nest at most 24 deep. Anything
-deeper is an error (N113) and is left out.
+Blocks, lists, quotes, emphasis and links together nest at most 24 deep.
+`columns` with its `column` counts as one level, and so does `animation`
+with its `frame`. Anything deeper is an error (N113) and is left out.
 
 Options go in braces after the name. Values with spaces need quotes. Inside
 them write `\"` for a quote mark. Every other backslash stays as written,
@@ -356,7 +357,8 @@ does not take is an error that lists the ones it does.
 Older documents doubled every backslash in quotes, as in `$\\alpha$`. In a
 title or caption that is now a row break followed by the word, so
 `amatl check` warns (N127) when `\\` comes right before a letter, `%`, a
-spacing command such as `\\!` or `\\,`, or one of `{`, `}` and `|`. Write
+spacing command such as `\\!` or `\\,`, or one of `{`, `}` and `|`, outside a
+code span. Write
 `\!`, `\,` and `\{` with one backslash.
 
 The `title` of a theorem or a callout and every `caption` may hold math and
@@ -646,7 +648,8 @@ in the PDF and does nothing elsewhere.
 
 In a deck, a line of `---` starts a new slide, even right after a line of
 text (where Markdown would make that text a heading). At the margin and
-outside a block, it is never a rule or a heading underline. The first `#` heading on a slide is
+outside a block, it is never a rule or a heading underline. Right after a
+line of text it warns with N168, since before 0.2.0 it made a heading. The first `#` heading on a slide is
 its title. Choose a layout on that heading:
 
 ```markdown
@@ -680,8 +683,9 @@ read:
   would hold your whole home folder. Move the document and its files into a
   folder of their own.
 
-`amatl check` and `amatl build` end with a line that lists the files the
-document read, so you can see what went into the outputs.
+When a document has no errors, `amatl check` and `amatl build` print a
+line that lists the files it read, so you can see what went into the
+outputs.
 
 ## Diagnostics
 
@@ -710,7 +714,7 @@ to.
 
 | Code | Means |
 |---|---|
-| N113 | blocks, lists, quotes and emphasis nest more than 24 deep |
+| N113 | blocks, lists, quotes, emphasis and links nest more than 24 deep |
 | N116 | an option a block does not take, a column's options included |
 | N127 | a doubled backslash in quotes, such as `\\alpha` or `\\!` |
 | N146 | a number too large for an axis |
@@ -720,4 +724,5 @@ to.
 | N165 | a path that names a hidden file or folder |
 | N166 | a document in your home folder or above it, which reads no files |
 | N167 | a chart without `y` that leaves out a column before x |
+| N168 | a `---` right after text in a deck, which starts a slide |
 | N303 | a diagram label that stays on another arrow |
