@@ -1401,6 +1401,12 @@ impl<'a> Parser<'a> {
             title = framed.frames[0].1.name();
         }
         let at = |k: &str| attrs.attr(k).map_or(&attrs.span, |a| &a.span).clone();
+        // Titles taken from a column are plain text too.
+        if by.title.as_deref().is_some_and(|t| grid.cols.iter().any(|c| c == t)) {
+            if let Some((t, _)) = framed.frames.iter().find(|(t, _)| has_math(t)) {
+                self.plain_only("frame-title", t, at("frame-title"));
+            }
+        }
         if let Some(w) = framed.warning {
             self.diags.push(Diagnostic::warning("N145", w).at(at("frame")).help("add a column that names each point, and set id= to it"));
         }
@@ -2327,6 +2333,8 @@ mod tests {
         let codes = |t: &str| doc(t).1.iter().map(|d| (d.code, t[d.span.clone().unwrap()].to_string())).collect::<Vec<_>>();
         assert_eq!(codes(&chart("frame-title=\"Dose $x^2$ {}\"")), [("N125", "frame-title=\"Dose $x^2$ {}\"".to_string())]);
         assert_eq!(codes(&chart("autoplay=tru")), [("N155", "autoplay=tru".to_string())]);
+        let from_column = "::: chart {type=scatter x=x y=y frame=t frame-title=label}\n|t|x|y|label|\n|---|---|---|---|\n|1|1|1|`Dose $x^2$`|\n|2|2|3|`Dose $y^2$`|\n:::\n";
+        assert_eq!(codes(from_column), [("N125", "frame-title=label".to_string())]);
         assert!(codes(&chart("autoplay=false")).is_empty());
         assert!(codes(&chart("autoplay=true")).is_empty());
         let t = "::::: animation {autoplay=yes}\n::: frame\nA\n:::\n::: frame\nB\n:::\n:::::\n";
