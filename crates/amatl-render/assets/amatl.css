@@ -248,6 +248,9 @@ p img{vertical-align:middle;max-height:1.6em}
 .js .present .slide{display:none;width:min(100vw,calc(100vh * var(--ar)));max-width:none;box-shadow:none}
 .js .present .slide.on{display:block}
 .js .present .step{visibility:hidden}
+/* Parts that set their own visibility, such as an animation's frame on
+   show, stay hidden too until their reveal appears. */
+.js .present .step:not(.shown) *{visibility:hidden!important}
 .js .present .step.shown{visibility:visible}
 .js .present .step.shown.enter{animation:stepin .28s ease-out}
 @keyframes stepin{from{opacity:0}to{opacity:1}}

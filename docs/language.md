@@ -617,7 +617,10 @@ keys also step the animations on a slide, in reading order: the
 animations in view step together, frame by frame, before the next reveal
 appears, and an animation inside a reveal plays after the reveal appears.
 A shorter animation stays on its last frame while a longer one goes on,
-as in PowerPoint. `::: notes` holds speaker
+as in PowerPoint. An animation inside a frame of another plays when that
+frame shows, before the outer one moves on. A link to a label opens its
+slide at the step where the label appears, with the frames and reveals
+after it still to come. `::: notes` holds speaker
 notes, which show in the web deck's notes panel and in PowerPoint's notes.
 
 **Speaker notes travel inside the file.** Anyone you send the web page or

@@ -101,18 +101,29 @@ fn a_deck_link_to_a_frame_shows_that_frame() {
     assert_eq!(got, ["#1 | 2/2 | -", "#2 | 2/2 | -", "#1 | 1/2 | -"]);
 }
 
-/// Browser printing of a deck. Checked by reading the stylesheet: the rules
-/// were seen to work in Chrome's print to PDF, which a test cannot run.
+/// Browser printing of a deck, by the page's own display and visibility
+/// rules. Layout was checked by eye in Chrome's print to PDF.
 #[test]
 fn a_printed_deck_keeps_every_slide_and_its_charts() {
+    let chart = "::: chart {type=bar x=k y=v}\n| k | v |\n|---|---|\n| a | 1 |\n:::\n";
+    let text = format!("{DECK}# One\n\n{chart}\n---\n\n# Two\n\n{chart}\n---\n\n# Three\n\nText\n");
+    let acts = r#"[["seen",".slide"],["seen",".chart .art"],["print"],["seen",".slide"],["seen",".chart .art"]]"#;
+    let Some(got) = run("print", &text, acts) else { return };
+    // On screen one slide shows; on paper every slide and both charts.
+    assert_eq!(got, ["100", "10", "111", "11"]);
+    // The stand-in has no layout: a fixed, clipped deck would print one page.
     let d = Diags::default();
-    let doc = amatl_core::compile(&format!("{DECK}# One\n\n{}", line(&["1|0|1", "2|0|2"])), &NoFiles, None, &d);
-    let page = amatl_render::html::render(&doc);
-    assert!(page.contains("<div class=\"art\">"), "deck charts have one drawing");
+    let page = amatl_render::html::render(&amatl_core::compile(&text, &NoFiles, None, &d));
     let print = &page[page.find("@media print{").unwrap()..];
-    let print = &print[..print.find("\n}").unwrap()];
-    assert!(print.contains(".slide .chart .art{display:block!important}"), "{print}");
-    assert!(print.contains(".js .present{display:block!important;position:static!important;overflow:visible!important"), "{print}");
+    assert!(print[..print.find("\n}").unwrap()].contains("position:static!important;overflow:visible!important"));
+}
+
+#[test]
+fn a_frame_in_a_hidden_reveal_stays_hidden_and_still() {
+    let text = format!("{DECK}# S\n\n:::: reveal\n::: chart {{type=line x=x y=y frame=t autoplay=true}}\n|t|x|y|\n|---|---|---|\n|1|1|7|\n|2|1|8|\n:::\n::::\n");
+    let acts = r#"[["motion"],["start"],["seen",".frame.on"],["intersect"],["playing"],["key","ArrowRight"],["seen",".frame.on"],["playing"]]"#;
+    let Some(got) = run("hidden", &text, acts) else { return };
+    assert_eq!(got, ["0", "still", "1", "playing"]);
 }
 
 /// Numbers in a path, in pairs.
@@ -140,4 +151,20 @@ fn an_arrow_that_turns_starts_from_where_it_was() {
     }
     let last = points(&end[1]);
     assert!((last[0].0 - last[1].0).abs() < 0.01, "ends down: {end:?}");
+}
+
+#[test]
+fn a_link_into_a_frame_leaves_the_rest_of_the_slide_to_come() {
+    let frames: String = (1..=3).map(|k| format!("::: frame\n$$ x={k} $$ {{#eq:f{k}}}\n:::\n")).collect();
+    let text = format!("{DECK}# One\n\n:::: animation\n{frames}::::\n\n::: reveal\nLater\n:::\n\n---\n\n# Two\n\nSee [@eq:f2].\n");
+    let Some(got) = run("linkrest", &text, r##"[["hash","#eq:f2"],["start"],["log"],["key","ArrowRight"],["log"],["key","ArrowRight"],["log"],["key","ArrowRight"],["log"]]"##) else { return };
+    assert_eq!(got, ["#1 | 2/3 | -", "#1 | 3/3 | -", "#1.1 | 3/3 | S", "#2 | 3/3 | S"]);
+}
+
+#[test]
+fn an_animation_inside_a_frame_plays_once_its_frame_shows() {
+    let inner = ":::: animation\n::: frame\nIn one\n:::\n::: frame\nIn two\n:::\n::::\n";
+    let text = format!("{DECK}# One\n\n:::::: animation\n::::: frame\nOut one\n:::::\n::::: frame\n{inner}:::::\n::::::\n\n---\n\n# Two\n\nText\n");
+    let Some(got) = run("nested", &text, &keys(&[R, R, R, L, L, L])) else { return };
+    assert_eq!(got, ["#1 | 1/2 1/2 | -", "#1 | 2/2 1/2 | -", "#1 | 2/2 2/2 | -", "#2 | 2/2 2/2 | -", "#1 | 2/2 2/2 | -", "#1 | 2/2 1/2 | -", "#1 | 1/2 1/2 | -"]);
 }

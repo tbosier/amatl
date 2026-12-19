@@ -8,7 +8,10 @@
 // which steps are shown. Actions before "start" run before the script.
 // "motion" turns off reduced motion; ["progress", t] fixes where every
 // animation is; "next" clicks the first Next button; ["paths", key] prints
-// the paths of the mark with that key in the frame on show.
+// the paths of the mark with that key in the frame on show. ["seen", sel]
+// prints 1 or 0 for each match: whether the stylesheet lets a reader see
+// it. "print" switches to print rules; "intersect" tells every observer
+// that its figures are in view; "playing" prints which animations play.
 "use strict";
 const fs = require("node:fs"), vm = require("node:vm");
 const html = fs.readFileSync(process.argv[2], "utf8");
@@ -70,6 +73,7 @@ function parse(sel) {
 }
 function one(e, c, scope) {
   if (c === ":scope") return e === scope;
+  if (c === "*") return true;
   const m = c.match(/^([a-z0-9]*)((?:[.#][\w-]+|\[[^\]]+\]|:not\([^)]*\))*)$/i);
   if (!m) throw new Error("selector " + c);
   if (m[1] && m[1] !== e.localName) return false;
@@ -91,7 +95,7 @@ function match(e, chain, k, scope) {
 
 // Parse the page.
 const doc = new El("#document", {}, null);
-let cur = doc, script = "";
+let cur = doc, script = "", styles = "";
 const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^\s=>/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g;
 let m;
 while ((m = re.exec(html))) {
@@ -104,6 +108,7 @@ while ((m = re.exec(html))) {
   if (tag === "script" || tag === "style") {
     const end = html.indexOf("</" + tag, re.lastIndex);
     if (tag === "script") script = html.slice(re.lastIndex, end);
+    else styles += html.slice(re.lastIndex, end) + "\n";
     re.lastIndex = html.indexOf(">", end) + 1;
     continue;
   }
@@ -124,10 +129,12 @@ const document = {
   getElementById: id => doc.all().find(e => e.id === id) || null,
   addEventListener: (k, f) => doc.addEventListener(k, f),
 };
-const window = { addEventListener: (k, f) => (winListeners[k] ||= []).push(f) };
+const observers = [];
+class IntersectionObserver { constructor(cb) { this.cb = cb; this.els = []; observers.push(this); } observe(e) { this.els.push(e); } }
+const window = { addEventListener: (k, f) => (winListeners[k] ||= []).push(f), IntersectionObserver };
 const history = { replaceState(_a, _b, h) { location.hash = h; } };
 const ctx = {
-  window, document, location, history,
+  window, document, location, history, IntersectionObserver,
   matchMedia: () => ({ matches: reduced }), getComputedStyle: () => ({ opacity: "1", fill: "" }),
   setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
 };
@@ -141,6 +148,58 @@ const setup = a => {
 };
 for (const a of actions.slice(0, first < 0 ? 0 : first)) setup(a);
 vm.runInNewContext(script, ctx);
+
+// A small cascade for `display` and `visibility`, enough to say whether a
+// reader can see an element. Rules inside @media apply only to the medium
+// they name ("print"); rules with selectors this file cannot match are
+// skipped.
+let medium = "screen";
+const rules = [];
+{
+  const css = styles.replace(/\/\*[\s\S]*?\*\//g, "");
+  let k = 0, order = 0;
+  const block = (text, media) => {
+    let i = 0;
+    while (i < text.length) {
+      const open = text.indexOf("{", i);
+      if (open < 0) break;
+      const head = text.slice(i, open).trim();
+      let depth = 1, j = open + 1;
+      while (j < text.length && depth) { if (text[j] === "{") depth++; else if (text[j] === "}") depth--; j++; }
+      const inner = text.slice(open + 1, j - 1);
+      if (head.startsWith("@media")) block(inner, /^@media\s+print\b/.test(head) ? "print" : "other");
+      else if (!head.startsWith("@")) {
+        const decls = {};
+        for (const d of inner.split(";")) {
+          const m = d.match(/^\s*(display|visibility)\s*:\s*([^!]+?)\s*(!important)?\s*$/);
+          if (m) decls[m[1]] = { v: m[2], imp: !!m[3] };
+        }
+        if (Object.keys(decls).length) for (const sel of head.split(",")) rules.push({ sel: sel.trim(), decls, media, order: order++ });
+      }
+      i = j;
+    }
+  };
+  block(css, "screen");
+  void k;
+}
+const spec = sel => {
+  const ids = (sel.match(/#[\w-]+/g) || []).length, cls = (sel.match(/\.[\w-]+|\[[^\]]+\]|:(?!not\()[\w-]+/g) || []).length, tags = (sel.replace(/\([^)]*\)/g, "").match(/(^|[\s>])[a-z][\w-]*/gi) || []).length;
+  return ids * 1e6 + cls * 1e3 + tags;
+};
+function computed(e, prop) {
+  let best = null;
+  for (const r of rules) {
+    if (!r.decls[prop] || (r.media !== "screen" && r.media !== medium)) continue;
+    let hit = false;
+    try { hit = e.matches(r.sel, null); } catch (_) { continue; }
+    if (!hit) continue;
+    const w = [r.decls[prop].imp ? 1 : 0, spec(r.sel), r.order];
+    if (!best || w[0] > best.w[0] || (w[0] === best.w[0] && (w[1] > best.w[1] || (w[1] === best.w[1] && w[2] > best.w[2])))) best = { w, v: r.decls[prop].v };
+  }
+  if (prop === "visibility" && (!best || best.v === "inherit")) return e.parentNode && e.parentNode.localName ? computed(e.parentNode, prop) : "visible";
+  return best ? best.v : prop === "display" ? "block" : "visible";
+}
+const seen = e => { for (let n = e; n && n.localName; n = n.parentNode) if (computed(n, "display") === "none") return false; return computed(e, "visibility") === "visible"; };
 
 const state = () => {
   const figs = doc.querySelectorAll("figure.anim").map(f => {
@@ -160,6 +219,10 @@ for (const a of actions.slice(first + 1)) {
     for (const f of winListeners.hashchange || []) f({});
   } else if (a[0] === "log") console.log(state());
   else if (a[0] === "next") doc.querySelector(".next").dispatch("click", {});
+  else if (a[0] === "seen") console.log(doc.querySelectorAll(a[1]).map(e => (seen(e) ? "1" : "0")).join(""));
+  else if (a[0] === "print") medium = "print";
+  else if (a[0] === "intersect") for (const o of observers) o.cb(o.els.map(target => ({ isIntersecting: true, target })));
+  else if (a[0] === "playing") console.log(doc.querySelectorAll("figure.anim").map(f => (f.querySelector(".play").getAttribute("aria-pressed") === "true" ? "playing" : "still")).join(" "));
   else if (a[0] === "paths") {
     const on = doc.querySelectorAll(".frame.on").pop();
     const g = on.all().find(e => e.attrs["data-key"] === a[1]);

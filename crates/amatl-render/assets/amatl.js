@@ -239,10 +239,17 @@
       else if (e.key === "ArrowLeft") { show(i - 1, true); e.preventDefault(); e.stopPropagation(); }
     });
     show(0, false);
-    if (fig.dataset.autoplay === "true" && !still() && "IntersectionObserver" in window) {
-      new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting && !playing && i === 0) start(); else if (!en.isIntersecting && playing) stop(); }), { threshold: 0.6 }).observe(fig);
+    // Autoplay starts when the figure is in view and not inside a reveal
+    // that has yet to appear; a deck calls `auto` again when one appears.
+    let seen = false;
+    const auto = () => {
+      if (fig.closest(".present .step:not(.shown)")) { if (playing) stop(); return; }
+      if (seen && !playing && i === 0 && fig.dataset.autoplay === "true" && !still()) start();
+    };
+    if (fig.dataset.autoplay === "true" && "IntersectionObserver" in window) {
+      new IntersectionObserver(es => es.forEach(en => { seen = en.isIntersecting; if (seen) auto(); else if (playing) stop(); }), { threshold: 0.6 }).observe(fig);
     }
-    return { show: j => show(j, true), get i() { return i; }, n };
+    return { show: j => show(j, true), get i() { return i; }, n, auto, fig };
   }
   const players = new Map();
   document.querySelectorAll("figure.anim").forEach(f => { const p = player(f); if (p) players.set(f, p); });
@@ -276,21 +283,28 @@
   const notesBtn = document.querySelector(".deckbar .shownotes");
   let s = 0, step = 0;
   const steps = el => [...el.querySelectorAll(".step")];
+  // The reveal an element appears with on slide k: 0 for none, else the
+  // number of its innermost reveal.
+  const layer = (k, el) => { const st = el.closest(".step"); return st ? steps(slides[k]).indexOf(st) + 1 : 0; };
   // `#3` or `#3.2` is a slide and step. Any other hash is an id, as a
-  // cross-reference writes it: go to the slide that holds it, fully shown.
+  // cross-reference writes it: go to the slide that holds it, at the step
+  // where it appears, with what comes after it still to come.
   const fromHash = () => {
     const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
     if (m) return [Math.min(slides.length, Math.max(1, +m[1])) - 1, +(m[2] || 0)];
     const t = target();
     const k = t ? slides.indexOf(t.closest(".slide")) : -1;
     if (k < 0) return null;
+    const l = layer(k, t);
+    anims(k).forEach(p => { const at = layer(k, p.fig.parentNode); if (at !== l) p.show(at < l ? p.n - 1 : 0); });
     showTarget(t);
-    return [k, steps(slides[k]).length];
+    return [k, l];
   };
 
   function render(enter) {
     slides.forEach((el, k) => { el.classList.toggle("on", k === s); el.setAttribute("aria-hidden", k === s || !deck.classList.contains("present") ? "false" : "true"); });
     steps(slides[s]).forEach((el, k) => { el.classList.toggle("shown", k < step); el.classList.toggle("enter", enter && k === step - 1); });
+    anims(s).forEach(p => p.auto());
     const src = slides[s].querySelector(".slide-notes-src");
     if (notes) notes.innerHTML = src ? src.innerHTML : "<p>No notes for this slide.</p>";
     const h = `#${s + 1}` + (step ? `.${step}` : "");
@@ -298,10 +312,13 @@
     document.title = `${s + 1}/${slides.length} · ${deck.dataset.title}`;
   }
   // The animations on slide k, or only those that appear with step l (0:
-  // the ones outside every reveal).
+  // the ones outside every reveal) and are not in a frame off show.
   const anims = (k, l) => [...slides[k].querySelectorAll("figure.anim")]
-    .filter(f => players.has(f) && (l === undefined || (st => (st ? steps(slides[k]).indexOf(st) + 1 : 0))(f.parentNode.closest(".step")) === l))
+    .filter(f => players.has(f) && (l === undefined || (layer(k, f.parentNode) === l && !f.parentNode.closest(".frame:not(.on)"))))
     .map(f => players.get(f));
+  // How many frames hold an animation: one inside a frame plays before the
+  // animation around it moves on.
+  const depth = p => { let d = 0; for (let fr = p.fig.parentNode.closest(".frame"); fr; fr = fr.parentNode.closest(".frame")) d++; return d; };
   const enter = (k, last) => anims(k).forEach(p => p.show(last ? p.n - 1 : 0));
   function go(d) {
     if (!deck.classList.contains("present")) return;
@@ -309,9 +326,18 @@
     // view step together, as in PowerPoint, where frame k of a slide shows
     // frame k of each animation, or the last frame of a shorter one. An
     // animation inside a reveal plays once that reveal has appeared.
+    // Forward, the deepest animations with frames left each take one step.
+    // Back, the deepest ones that have moved step back, those furthest on
+    // first, so a shorter animation waits on its last frame as it did.
     const ps = anims(s, step);
-    const at = Math.max(0, ...ps.map(p => p.i)), end = Math.max(0, ...ps.map(p => p.n - 1));
-    if (d > 0 ? at < end : at > 0) { ps.forEach(p => p.show(Math.min(at + d, p.n - 1))); return; }
+    const left = ps.filter(p => (d > 0 ? p.i < p.n - 1 : p.i > 0));
+    if (left.length) {
+      const deep = Math.max(...left.map(depth));
+      let go = left.filter(p => depth(p) === deep);
+      if (d < 0) { const top = Math.max(...go.map(p => p.i)); go = go.filter(p => p.i === top); }
+      go.forEach(p => p.show(p.i + d));
+      return;
+    }
     const k = steps(slides[s]).length;
     if (d > 0) { if (step < k) { step++; render(true); return; } if (s < slides.length - 1) { s++; step = 0; enter(s, false); render(false); } }
     else { if (step > 0) { step--; render(false); return; } if (s > 0) { s--; step = steps(slides[s]).length; enter(s, true); render(false); } }
