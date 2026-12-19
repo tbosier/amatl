@@ -165,8 +165,19 @@ fn in_diagram(text: &str) -> bool {
     if text.rfind(super::cd::END).is_some_and(|end| end > open) {
         return false;
     }
+    // Only a quote outside braces opens or closes a label, as in the
+    // diagram reader: the one in \text{12"} is an inch mark.
     let b = text[open..].as_bytes();
-    let quotes = (0..b.len()).filter(|&i| b[i] == b'"' && (i == 0 || b[i - 1] != b'\\')).count();
+    let (mut depth, mut quotes) = (0usize, 0usize);
+    for i in 0..b.len() {
+        let escaped = i > 0 && b[i - 1] == b'\\';
+        match b[i] {
+            b'{' if !escaped => depth += 1,
+            b'}' if !escaped => depth = depth.saturating_sub(1),
+            b'"' if !escaped && depth == 0 => quotes += 1,
+            _ => {}
+        }
+    }
     quotes % 2 == 0
 }
 
