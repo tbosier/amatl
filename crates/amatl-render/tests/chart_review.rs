@@ -51,6 +51,31 @@ fn marks(h: &str) -> Vec<BTreeMap<String, String>> {
         .collect()
 }
 
+/// The keys of each frame's first drawing, in order and with repeats.
+fn keys(h: &str) -> Vec<Vec<String>> {
+    let parts: Vec<&str> = if h.contains("<section class=\"frame\"") { h.split("<section class=\"frame\"").skip(1).collect() } else { vec![h] };
+    parts
+        .into_iter()
+        .map(|f| {
+            let art = &f[f.find("class=\"art").unwrap()..];
+            let art = &art[..art.find("</svg>").unwrap()];
+            art.split('<').filter(|e| e.contains("data-key=\"")).map(|e| attr(e, "data-key").to_string()).collect()
+        })
+        .collect()
+}
+
+/// Tick labels must be at least two and all different.
+fn distinct_ticks(h: &str, what: &str) {
+    for f in keys(h) {
+        let t: Vec<&String> = f.iter().filter(|k| k.starts_with("tick:")).collect();
+        assert!(t.len() >= 2, "{what}: {t:?}");
+        let mut u = t.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), t.len(), "{what}: {t:?}");
+    }
+}
+
 /// The numbers in a path's `d`, as (x, y) corners.
 fn corners(e: &str) -> Vec<(f64, f64)> {
     let v: Vec<f64> = attr(e, "d").split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
@@ -132,22 +157,46 @@ fn ticks_on_a_tight_axis_read_differently() {
         "type=line x=month y=revenue frame=year transition=morph",
         &["year,month,revenue", "2025,1,125100", "2025,2,125110", "2026,1,125120", "2026,2,125130"],
     ), true);
-    for f in marks(&h) {
-        let ticks: Vec<&String> = f.keys().filter(|k| k.starts_with("tick:")).collect();
-        assert!(ticks.len() >= 2, "{ticks:?}");
-        let mut u = ticks.clone();
-        u.dedup();
-        assert_eq!(u.len(), ticks.len(), "{ticks:?}");
-    }
+    distinct_ticks(&h, "line");
     // Round numbers keep their short form.
     let h = all_outputs(&chart("type=bar x=k y=v", &["k,v", "a,20000", "b,1500000"]), true);
     assert!(h.contains("tick:1M") || h.contains("tick:1.5M"), "{h}");
     // A horizontal axis too.
     let h = all_outputs(&chart("type=bar horizontal=true x=k y=v", &["k,v", "a,125100", "b,125130"]), true);
-    let t: Vec<String> = marks(&h)[0].keys().filter(|k| k.starts_with("tick:")).cloned().collect();
-    let mut u = t.clone();
-    u.dedup();
-    assert_eq!(u, t);
+    distinct_ticks(&h, "horizontal");
+    // Huge and tiny values get short labels, so the plot keeps its width.
+    for (opts, rows) in [
+        ("type=bar x=x y=y", vec!["x,y", "a,1e300", "b,-1e300"]),
+        ("type=bar x=x y=y", vec!["x,y", "a,3e299", "b,2e299"]),
+        ("type=bar horizontal=true x=x y=y", vec!["x,y", "a,1e300", "b,5e299"]),
+        ("type=bar x=x y=y", vec!["x,y", "a,3e-300", "b,1e-300"]),
+    ] {
+        let h = all_outputs(&chart(opts, &rows), true);
+        distinct_ticks(&h, opts);
+        let m = &marks(&h)[0];
+        let bars: Vec<&String> = m.iter().filter(|(k, _)| k.starts_with("bar:")).map(|(_, e)| e).collect();
+        assert_eq!(bars.len(), 2, "{opts}");
+        for b in bars {
+            let size: f64 = attr(b, if opts.contains("horizontal") { "width" } else { "height" }).parse().unwrap();
+            let across: f64 = attr(b, if opts.contains("horizontal") { "height" } else { "width" }).parse().unwrap();
+            assert!(across > 5.0, "{opts}: {b}");
+            let _ = size;
+        }
+        let ticks: Vec<String> = keys(&h)[0].iter().filter(|k| k.starts_with("tick:")).cloned().collect();
+        assert!(ticks.iter().all(|t| t.len() < 24), "{opts}: {ticks:?}");
+    }
+}
+
+#[test]
+fn a_narrow_range_far_from_zero_keeps_its_ticks() {
+    for rows in [vec!["t,v", "1700000000.11,1", "1700000000.12,2"], vec!["t,v", "1700000000,1", "1700000000.001,2"]] {
+        let h = all_outputs(&chart("type=line x=t y=v", &rows), true);
+        let art = &h[h.find("class=\"art").unwrap()..];
+        let art = &art[..art.find("</svg>").unwrap()];
+        // x tick labels are plain text under the axis.
+        let labels: Vec<&str> = art.split("<text").skip(1).map(|t| &t[t.find('>').unwrap() + 1..t.find("</text>").unwrap()]).filter(|t| t.starts_with("1,700,000,000")).collect();
+        assert!(!labels.is_empty(), "{rows:?}: {art}");
+    }
 }
 
 #[test]
@@ -205,7 +254,62 @@ fn a_category_highlight_keeps_the_legend_and_lines_in_color() {
     let h = all_outputs(&chart("type=bar x=month y=A,B highlight=May", &["month,A,B", "May,3,1", "June,3,3"]), true);
     let legend = &h[h.find("class=\"art").unwrap()..];
     assert!(!legend[..legend.find("data-key").unwrap()].contains("fill:var(--line)"), "the legend went gray");
-    let h = all_outputs(&chart("type=line x=month y=A,B highlight=May", &["month,A,B", "May,3,1", "June,3,3"]), true);
+    let h = all_outputs(&chart("type=line x=month y=A,B highlight=May", &["month,A,B", "May,3,1", "June,3,3"]), false);
     let m = &marks(&h)[0];
     assert!(m.iter().filter(|(k, _)| k.starts_with("line:")).all(|(_, e)| !e.contains("stroke:var(--line)")), "{m:?}");
+}
+
+#[test]
+fn an_empty_cell_on_a_category_axis_breaks_the_line_where_it_was_written() {
+    let h = all_outputs(&chart("type=line x=stage y=score series=team", &["stage,score,team", "A,10,X", "D,15,X", "B,20,X", "C,30,X", "A,10,Y", "C,NA,Y", "B,20,Y"]), true);
+    let n = keys(&h)[0].iter().filter(|k| k.starts_with("line:Y:")).count();
+    assert_eq!(n, 2, "the NA written between A and B must break Y");
+    // In order, a missing category alone does not break it.
+    let h = all_outputs(&chart("type=line x=stage y=score series=team", &["stage,score,team", "A,10,X", "B,15,X", "C,20,X", "A,10,Y", "C,20,Y"]), true);
+    assert_eq!(keys(&h)[0].iter().filter(|k| k.starts_with("line:Y:")).count(), 1);
+}
+
+#[test]
+fn mixed_highlights_use_the_legend_colors() {
+    let h = all_outputs(&chart("type=bar x=month y=A,B highlight=B,May", &["month,A,B", "May,1,2", "June,2,3"]), true);
+    let art = &h[h.find("class=\"art").unwrap()..];
+    let art = &art[..art.find("</svg>").unwrap()];
+    let fill = |e: &str| e.split("fill:").nth(1).map(|f| f[..f.find(|c| c == ';' || c == '"').unwrap()].to_string()).unwrap_or_default();
+    // Legend swatches come first, in series order: A then B.
+    let rects: Vec<&str> = art.split("<rect").skip(1).map(|r| &r[..r.find('>').unwrap()]).collect();
+    let legend: Vec<String> = rects.iter().take_while(|r| !r.contains("data-key")).map(|r| fill(r)).filter(|f| f.starts_with("var(--s") || f.starts_with("var(--line")).collect();
+    let m = &marks(&h)[0];
+    let bar = |k: &str| fill(&m[k]);
+    assert_eq!(legend.len(), 2, "{legend:?}");
+    assert_eq!(bar("bar:A:May"), legend[0], "May A has A's legend color");
+    assert_eq!(bar("bar:B:May"), legend[1]);
+    assert_eq!(bar("bar:B:June"), legend[1]);
+    assert_ne!(bar("bar:A:May"), bar("bar:B:May"));
+    assert_eq!(bar("bar:A:June"), "var(--line)");
+}
+
+#[test]
+fn a_category_highlight_a_chart_cannot_show_is_reported() {
+    for opts in ["type=line x=month y=A,B highlight=May", "type=heatmap x=month y=A highlight=May"] {
+        let (_, d) = compile(&chart(opts, &["month,A,B", "May,1,2", "June,2,3"]));
+        let w = d.iter().find(|d| d.code == "N147").unwrap_or_else(|| panic!("{opts}: {d:?}"));
+        assert!(w.span.is_some() && w.help.is_some(), "{w:?}");
+    }
+    let (_, d) = compile(&chart("type=line x=month y=A,B highlight=May frame=t", &["t,month,A,B", "1,May,1,2", "1,June,2,3", "2,May,1,2", "2,June,2,3"]));
+    assert!(d.iter().any(|d| d.code == "N147"), "{d:?}");
+}
+
+#[test]
+fn n146_checks_exactly_the_plotted_columns() {
+    // An implicit x is plotted, so it is checked.
+    let (_, d) = compile(&chart("type=scatter y=Score", &["X,Score", "1e301,4", "2,8"]));
+    assert!(d.iter().any(|d| d.code == "N146"), "{d:?}");
+    // A column the chart leaves out is not.
+    let (_, d) = compile(&chart("type=bar x=City", &["ID,City,Score", "1e301,Austin,4", "2,Boston,5"]));
+    assert!(!d.iter().any(|d| d.code == "N146"), "{d:?}");
+    let (_, d) = compile(&chart("type=bar x=City y=Score", &["Big,City,Score", "1e301,Austin,4", "2,Boston,5"]));
+    assert!(!d.iter().any(|d| d.code == "N146"), "{d:?}");
+    // An implicit y after x is.
+    let (_, d) = compile(&chart("type=bar x=City", &["City,Score", "Austin,1e301", "Boston,5"]));
+    assert!(d.iter().any(|d| d.code == "N146"), "{d:?}");
 }

@@ -202,9 +202,20 @@ pub fn too_large(spec: &ChartSpec, grid: &Grid) -> Option<(String, String)> {
     if let Some((v, _)) = spec.hline.iter().find(|(v, _)| big(*v)) {
         return Some(("hline".into(), fmt(*v)));
     }
-    let named = |c: &String| *c == spec.x || spec.y.contains(c) || spec.low.as_ref() == Some(c) || spec.high.as_ref() == Some(c);
+    // Exactly the columns the chart measures, once x and y are known. An x
+    // of categories is not measured, and a column left out is not drawn.
+    let mut spec = spec.clone();
+    if defaults(&mut spec, grid).is_err() {
+        return None;
+    }
+    let x = grid.cols.iter().position(|c| *c == spec.x);
+    let numeric_x = x.is_some_and(|i| {
+        matches!(spec.ty, ChartType::Scatter | ChartType::Line) && grid.rows.iter().all(|r| r.get(i).is_some_and(|v| number(v).is_some()))
+    });
+    let measured: std::collections::HashSet<&str> =
+        spec.y.iter().chain(&spec.low).chain(&spec.high).map(String::as_str).chain(numeric_x.then_some(spec.x.as_str())).collect();
     for (i, c) in grid.cols.iter().enumerate() {
-        if !spec.y.is_empty() && !named(c) {
+        if !measured.contains(c.as_str()) {
             continue;
         }
         for (r, row) in grid.rows.iter().enumerate() {
@@ -216,6 +227,28 @@ pub fn too_large(spec: &ChartSpec, grid: &Grid) -> Option<(String, String)> {
     None
 }
 
+/// Fill in x and y when the author left them out: x is the first column,
+/// and y the columns after it.
+fn defaults(spec: &mut ChartSpec, grid: &Grid) -> Result<(), String> {
+    if spec.x.is_empty() {
+        spec.x = grid.cols.iter().find(|c| !spec.aside.contains(c)).ok_or("no column is left for the x axis; set x=column")?.clone();
+    }
+    if spec.y.is_empty() {
+        // Only the columns after x, as documented: a column before it (often an
+        // identifier) is never published unless y names it.
+        let skip = [Some(&spec.x), spec.series.as_ref(), spec.low.as_ref(), spec.high.as_ref()];
+        let after = grid.cols.iter().position(|c| *c == spec.x).map_or(0, |i| i + 1);
+        spec.y = grid.cols[after..].iter().filter(|c| !skip.contains(&Some(c)) && !spec.aside.contains(c)).cloned().collect();
+        if spec.series.is_some() || spec.low.is_some() || matches!(spec.ty, ChartType::Heatmap | ChartType::Histogram) {
+            spec.y.truncate(1);
+        }
+    }
+    if spec.y.is_empty() {
+        return Err(format!("no column after `{}` to plot; set y=column (a column before x is plotted only when y names it)", spec.x));
+    }
+    Ok(())
+}
+
 pub fn build(spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     let rows: Vec<usize> = (0..grid.rows.len()).collect();
     let mut c = assemble(spec, &grid, &rows)?;
@@ -225,8 +258,8 @@ pub fn build(spec: ChartSpec, grid: Grid) -> Result<Chart, String> {
     // The outputs print this grid as a data table, so only the plotted columns
     // stay: a column the chart leaves out may be one nobody meant to publish.
     // Animated charts keep theirs the same way, in frames.rs.
-    let used: Vec<&String> = std::iter::once(&c.spec.x).chain(&c.spec.y).chain([&c.spec.series, &c.spec.low, &c.spec.high].into_iter().flatten()).collect();
-    c.grid = grid.keep(|col| used.contains(&col));
+    let used: std::collections::HashSet<&String> = std::iter::once(&c.spec.x).chain(&c.spec.y).chain([&c.spec.series, &c.spec.low, &c.spec.high].into_iter().flatten()).collect();
+    c.grid = grid.keep(|col| used.contains(col));
     Ok(c)
 }
 
@@ -256,22 +289,7 @@ pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Resu
             grid.rows.len()
         ));
     }
-    if spec.x.is_empty() {
-        spec.x = grid.cols.iter().find(|c| !spec.aside.contains(c)).ok_or("no column is left for the x axis; set x=column")?.clone();
-    }
-    if spec.y.is_empty() {
-        // Only the columns after x, as documented: a column before it (often an
-        // identifier) is never published unless y names it.
-        let skip = [Some(&spec.x), spec.series.as_ref(), spec.low.as_ref(), spec.high.as_ref()];
-        let after = grid.cols.iter().position(|c| *c == spec.x).map_or(0, |i| i + 1);
-        spec.y = grid.cols[after..].iter().filter(|c| !skip.contains(&Some(c)) && !spec.aside.contains(c)).cloned().collect();
-        if spec.series.is_some() || spec.low.is_some() || matches!(spec.ty, ChartType::Heatmap | ChartType::Histogram) {
-            spec.y.truncate(1);
-        }
-    }
-    if spec.y.is_empty() {
-        return Err(format!("no column after `{}` to plot; set y=column (a column before x is plotted only when y names it)", spec.x));
-    }
+    defaults(&mut spec, grid)?;
     let mut named = std::collections::HashSet::new();
     if let Some(y) = spec.y.iter().find(|y| !named.insert(y.as_str())) {
         return Err(format!("y names the column `{y}` twice"));
@@ -398,17 +416,35 @@ pub(crate) fn assemble(mut spec: ChartSpec, grid: &Grid, rows: &[usize]) -> Resu
             if spec.ty == ChartType::Line {
                 // Only an empty cell breaks a line. A category with no row
                 // for this series, here or in this frame, is left out, so
-                // the line joins the rows around it.
+                // the line joins the rows around it. An empty cell breaks
+                // the line between two values when it lies between them on
+                // the axis or in the file, so the gap stays where it was
+                // written. A point's id is still its row here.
                 let yi = col(spec.series.as_ref().map_or(&s.name, |_| &spec.y[0]))?;
                 let si = spec.series.as_deref().map(col).transpose()?;
-                let mut empty = vec![false; cats.len()];
-                for &row in rows {
-                    let r = &grid.rows[row];
-                    if si.is_none_or(|c| r[c] == s.name) && (r[yi].is_empty() || r[yi] == "NA") {
-                        empty[xval(row) as usize] = true;
+                let empty: Vec<(usize, usize)> = rows
+                    .iter()
+                    .filter(|&&row| {
+                        let r = &grid.rows[row];
+                        si.is_none_or(|c| r[c] == s.name) && (r[yi].is_empty() || r[yi] == "NA")
+                    })
+                    .map(|&row| (xval(row) as usize, row))
+                    .collect();
+                let between = |a: &Pt, b: &Pt| {
+                    let (c0, c1) = (a.x as usize, b.x as usize);
+                    let (r0, r1) = (a.id.min(b.id), a.id.max(b.id));
+                    empty.iter().any(|&(c, r)| (c0 < c && c < c1) || (r0 < r && r < r1))
+                };
+                let mut pts: Vec<Option<Pt>> = vec![];
+                let mut last: Option<Pt> = None;
+                for p in slots.into_iter().flatten() {
+                    if last.is_some_and(|l| between(&l, &p)) {
+                        pts.push(None);
                     }
+                    pts.push(Some(p));
+                    last = Some(p);
                 }
-                s.pts = slots.into_iter().zip(empty).filter(|(p, e)| p.is_some() || *e).map(|(p, _)| p).collect();
+                s.pts = pts;
             } else {
                 s.pts = slots;
             }
@@ -555,7 +591,25 @@ fn short_ticks(ticks: &[f64], step: f64) -> bool {
     big >= 10_000.0 && decimals(step / unit(big).0) <= 2
 }
 
+/// A tick as a power of ten, with the digits the step needs: 2.5×10^299.
+fn sci(v: f64, step: f64) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    let e = v.abs().log10().floor();
+    let p = (e - step.abs().log10().floor()).clamp(0.0, 16.0) as usize;
+    let s = format!("{:.*e}", p, v.abs());
+    let (m, x) = s.split_once('e').unwrap_or((&s, "0"));
+    let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+    format!("{}{m}×10^{}", if v < 0.0 { "−" } else { "" }, x.replace('-', "−"))
+}
+
 fn tick_label(v: f64, step: f64, compact: bool) -> String {
+    // Steps this large or small would print hundreds of digits, and labels
+    // that wide leave the plot no room.
+    if !(1e-12..1e15).contains(&step) {
+        return sci(v, step);
+    }
     if compact {
         let (d, u) = unit(v);
         // Ticks are whole steps, so the step's decimals show every tick
@@ -571,7 +625,9 @@ fn ticks(lo: f64, hi: f64, want: usize) -> (Vec<f64>, f64) {
     let (lo, hi) = if lo.is_finite() && hi.is_finite() { (lo.min(hi), lo.max(hi)) } else { (0.0, 1.0) };
     // Far from zero a step must still change the value: a range of 0 at
     // 1.7 billion would give a step that adds nothing.
-    let span = (hi - lo).max(lo.abs().max(hi.abs()) * 1e-9).max(1e-12);
+    // The floor is far above the spacing of floats and far below any range
+    // that data measure: 1.7 billion seconds still get ticks 0.01 apart.
+    let span = (hi - lo).max(lo.abs().max(hi.abs()) * 1e-12).max(1e-300);
     let raw = span / want.max(1) as f64;
     let mag = 10f64.powf(raw.log10().floor());
     let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw * 0.999).unwrap_or(mag * 10.0);
@@ -651,22 +707,29 @@ impl Chart {
         self.series.iter().any(|s| self.spec.highlight.contains(&s.name))
     }
 
+    /// Whether this chart lights marks by category: bars and dots do.
+    fn picks_cats(&self) -> bool {
+        matches!(self.spec.ty, ChartType::Bar | ChartType::Histogram | ChartType::Dot) && self.cats.iter().any(|c| self.spec.highlight.contains(c))
+    }
+
+    /// A category named in `highlight` that this kind of chart cannot show,
+    /// since its marks are not drawn one per category.
+    pub fn unshown_highlight(&self) -> Option<&str> {
+        if matches!(self.spec.ty, ChartType::Bar | ChartType::Histogram | ChartType::Dot) {
+            return None;
+        }
+        self.spec.highlight.iter().find(|h| self.cats.contains(h) && !self.series.iter().any(|s| s.name == **h)).map(String::as_str)
+    }
+
     fn lit(&self, i: usize) -> bool {
         !self.picks_series() || self.series.len() == 1 || self.spec.highlight.contains(&self.series[i].name)
     }
 
-    /// The color of a mark that is lit because its category is named in
-    /// `highlight`, not its series: the series' own color.
-    fn lit_paint(&self, i: usize) -> Paint {
-        if self.spec.highlight.contains(&self.series[i].name) {
-            self.paint(i)
-        } else {
-            Paint::Series(i.min(4) as u8)
-        }
-    }
-
+    /// The color of a lit mark, and of the series in the legend. With a
+    /// category in `highlight` every series keeps its own color, so a bar
+    /// lit by its category matches the legend; gray means not named.
     fn paint(&self, i: usize) -> Paint {
-        if !self.picks_series() {
+        if !self.picks_series() || self.picks_cats() {
             return Paint::Series(i.min(4) as u8);
         }
         match self.spec.highlight.iter().position(|h| *h == self.series[i].name) {
@@ -893,13 +956,50 @@ impl Chart {
                 }
             }
             XKind::Number => {
-                let want = (((pr - pl) / (size * 6.5)) as usize).clamp(2, 9);
-                let (t, st) = ticks(xlo, xhi, want);
-                let year = xlo >= 1500.0 && xhi <= 2200.0 && st >= 1.0;
-                let compact = !year && short_ticks(&t, st);
-                for v in t.iter().filter(|v| **v >= xlo - st * 1e-6 && **v <= xhi + st * 1e-6) {
-                    let l = if year { format!("{v}") } else { tick_label(*v, st, compact) };
-                    tick(s, sx(*v), &l);
+                let mut want = (((pr - pl) / (size * 6.5)) as usize).clamp(2, 9);
+                // Where a label lands, set flush at an edge as `tick` does.
+                let place = |v: f64, l: &str| {
+                    let (x, w) = (sx(v), width(l, Font::Sans, size));
+                    if x + w / 2.0 > sw {
+                        (sw - w, sw)
+                    } else if x - w / 2.0 < 0.0 {
+                        (0.0, w)
+                    } else {
+                        (x - w / 2.0, x + w / 2.0)
+                    }
+                };
+                let clear = |shown: &[(f64, String)]| shown.windows(2).all(|w| place(w[1].0, &w[1].1).0 - place(w[0].0, &w[0].1).1 >= size * 0.5);
+                // Long labels, such as 1,700,000,000.11, get fewer ticks so
+                // that they do not run into each other.
+                let labels = loop {
+                    let (t, st) = ticks(xlo, xhi, want);
+                    let year = xlo >= 1500.0 && xhi <= 2200.0 && st >= 1.0;
+                    let compact = !year && short_ticks(&t, st);
+                    let shown: Vec<(f64, String)> = t
+                        .iter()
+                        .filter(|v| **v >= xlo - st * 1e-6 && **v <= xhi + st * 1e-6)
+                        .map(|v| (*v, if year { format!("{v}") } else { tick_label(*v, st, compact) }))
+                        .collect();
+                    if want <= 2 || clear(&shown) {
+                        break shown;
+                    }
+                    want -= 1;
+                };
+                // Still too wide: leave out each label that would touch the one before.
+                let mut end = f64::MIN;
+                let labels: Vec<&(f64, String)> = labels
+                    .iter()
+                    .filter(|(v, l)| {
+                        let (a, b) = place(*v, l);
+                        let keep = a >= end + size * 0.5;
+                        if keep {
+                            end = b;
+                        }
+                        keep
+                    })
+                    .collect();
+                for (v, l) in labels {
+                    tick(s, sx(*v), l);
                     s.line(sx(*v), bottom, sx(*v), bottom + size * 0.3, Paint::Muted, 0.75);
                 }
             }
@@ -976,7 +1076,7 @@ impl Chart {
                         let paint = if !lit {
                             Paint::Line
                         } else if multi {
-                            self.lit_paint(i)
+                            self.paint(i)
                         } else {
                             Paint::Series(0)
                         };
@@ -1175,7 +1275,7 @@ impl Chart {
                 let paint = match (lit, dots, multi) {
                     (false, true, _) => Paint::Muted,
                     (false, false, _) => Paint::Line,
-                    (true, _, true) => self.lit_paint(i),
+                    (true, _, true) => self.paint(i),
                     (true, _, false) => Paint::Series(0),
                 };
                 let iv = if p.lo < p.hi { format!(" ({} to {})", fmt(p.lo), fmt(p.hi)) } else { String::new() };

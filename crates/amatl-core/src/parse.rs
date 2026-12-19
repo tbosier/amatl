@@ -1370,6 +1370,7 @@ impl<'a> Parser<'a> {
         }
         match chart::build(spec, grid) {
             Ok(c) => {
+                self.unshown_highlight(&c, attrs);
                 let uid = self.next_uid();
                 let visual = Visual { chart: Some(c), diagram: None, uid };
                 Some(Block { span, id, kind: BlockKind::Visual { visual: Box::new(visual), caption, number: None } })
@@ -1378,6 +1379,18 @@ impl<'a> Parser<'a> {
                 self.err("N143", e, at);
                 None
             }
+        }
+    }
+
+    /// Warn when `highlight` names a category on a chart that draws no mark
+    /// per category, such as a line, so nothing would change.
+    fn unshown_highlight(&self, c: &chart::Chart, attrs: &Attrs) {
+        if let Some(h) = c.unshown_highlight() {
+            let at = attrs.attr("highlight").map_or(&attrs.span, |a| &a.span).clone();
+            let d = Diagnostic::warning("N147", format!("highlight=\"{h}\" names a category, and a {} cannot pick out a category", c.spec.ty.word().to_lowercase()))
+                .at(at)
+                .help("highlight a series here, or use a bar or dot chart to pick out a category");
+            self.diags.push(d);
         }
     }
 
@@ -1400,6 +1413,7 @@ impl<'a> Parser<'a> {
             // Screen readers announce the animation by its title.
             title = framed.frames[0].1.name();
         }
+        self.unshown_highlight(&framed.frames[0].1, attrs);
         let at = |k: &str| attrs.attr(k).map_or(&attrs.span, |a| &a.span).clone();
         // Titles taken from a column are plain text too.
         if by.title.as_deref().is_some_and(|t| grid.cols.iter().any(|c| c == t)) {

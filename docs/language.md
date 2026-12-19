@@ -443,7 +443,7 @@ private.
 | `title`, `x-label`, `y-label`, `unit` | labels |
 | `y-min`, `y-max` | fix the axis, or the color range of a heatmap; a y axis that does not start at zero says so |
 | `x-min`, `x-max` | fix the x axis of a line or scatter chart of numbers. Give every frame of an animation the same range and the scale holds still |
-| `highlight` | series or categories to draw in color while the rest go gray. Name only categories and every series keeps its own color in them |
+| `highlight` | series or categories to draw in color while the rest go gray. With a category named, every series keeps its own color, the one in the legend. Categories work in bar and dot charts; naming one in another chart is warning N147 |
 | `horizontal`, `stack` | `true` or `false`: bars sideways, or stacked (vertical bars only) |
 | `values` | `true` or `false`: label bars with their values. A label is left off where it does not fit, and stacked bars and bars with intervals are never labeled. Unset, bars are labeled when there are few of them |
 | `hline`, `vline` | reference lines, as `"value: label"`, several separated by `;` |
@@ -453,16 +453,21 @@ private.
 
 A line joins the rows that have values, in the order they appear in the
 file, and an empty or `NA` cell breaks it. A category that has no row for a
-series, or no row in one frame of an animation, does not break it. A series
+series, or no row in one frame of an animation, does not break it. On an
+axis of categories, an empty cell breaks the line between the two values it
+lies between, on the axis or in the file. A series
 with no empty cells is sorted by x first. A series with empty cells is
 drawn in file order, and its values must already run in x order, since
 sorting would move the gaps. A point with no neighbor on its line gets a
 dot, and its interval a band as wide as the dot.
 
 Values, and the numbers in `y-min`, `y-max`, `x-min`, `x-max` and `hline`,
-must lie between -1e300 and 1e300. A larger one is error N146, since the
+must lie between -1e300 and 1e300. This holds for the columns the chart
+plots, including an x or y it picked for you, and not for the others. A larger one is error N146, since the
 axis could not measure the distance between two values. Divide the column
-by a power of ten and name the scale with `unit=`.
+by a power of ten and name the scale with `unit=`. Tick labels on an axis
+whose steps are 1e15 or more, or below 1e-12, are written as powers of ten,
+such as 2.5×10^299.
 
 Use `dot` with `low` and `high` for estimates with intervals. A bar implies
 a precise quantity, so do not use bars for estimates.
@@ -718,6 +723,7 @@ to.
 | N116 | an option a block does not take, a column's options included |
 | N127 | a doubled backslash in quotes, such as `\\alpha` or `\\!` |
 | N146 | a number too large for an axis |
+| N147 | `highlight` names a category on a chart that cannot show it |
 | N155 | a bad `duration`, `hold`, `print` or `autoplay` |
 | N157 | a link to a label in a frame that `print=final` leaves out |
 | N164 | a link target that is removed, such as `javascript:` or `\\host` |
