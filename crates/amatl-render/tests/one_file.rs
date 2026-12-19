@@ -404,3 +404,26 @@ fn different_marks_never_share_a_name() {
         assert!(pptx[0].iter().all(|k| !pptx[1].contains(k)), "{pptx:?}");
     }
 }
+
+#[test]
+fn different_diagram_parts_never_share_a_key() {
+    let keys = |h: &str| -> Vec<Vec<String>> {
+        h.split("<section class=\"frame\"").skip(1).map(|f| f.split("data-key=\"").skip(1).map(|k| k[..k.find('"').unwrap()].to_string()).collect()).collect()
+    };
+    let frames = |a: &str, b: &str| format!(":::: animation {{transition=morph}}\n::: frame\n$$\n\\begin{{tikzcd}}{a}\\end{{tikzcd}}\n$$\n:::\n::: frame\n$$\n\\begin{{tikzcd}}{b}\\end{{tikzcd}}\n$$\n:::\n::::\n");
+    // Arrows between different objects, whose names only join the same way.
+    let cases = [
+        (r#"\text{A > B} \rar["f"] & C"#, r#"A \rar["f"] & \text{B > C}"#),
+        (r#"A \rar["f, g"] & B"#, r#"A \rar["f"', "g"] & B"#),
+        (r#"A \rar["f label 0"] & B"#, r#"A \rar["f"] & B"#),
+    ];
+    for (a, b) in cases {
+        let k = keys(&amatl_render::html::render(&clean(&frames(a, b))));
+        let arrows = |f: &Vec<String>| f.iter().filter(|k| k.contains("&gt;")).cloned().collect::<BTreeSet<_>>();
+        assert!(arrows(&k[0]).is_disjoint(&arrows(&k[1])), "{a} / {b}: {k:?}");
+    }
+    // Within one diagram: a second A and an object named A-2.
+    let k = keys(&amatl_render::html::render(&clean(&frames(r#"A & A & \text{A-2}"#, "A"))));
+    let set: BTreeSet<&String> = k[0].iter().collect();
+    assert_eq!(set.len(), k[0].len(), "{k:?}");
+}

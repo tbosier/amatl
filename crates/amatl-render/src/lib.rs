@@ -296,7 +296,7 @@ mod tests {
     fn diagram_parts_have_keys_for_morph() {
         let f = |b: &str| format!("::: frame\n$$\n\\begin{{tikzcd}}{b}\\end{{tikzcd}}\n$$\n:::\n");
         let h = crate::html::render(&doc(&format!(":::: animation {{transition=morph}}\n{}{}::::\n", f("A \\rar[\"f\"] & A"), f("A \\rar[\"f\"] & A \\rar & B"))));
-        for k in ["cd A", "cd A-2", "cd A &gt; A: f"] {
+        for k in ["cd A", "cd A #2", "cd A &gt; A: f"] {
             assert_eq!(h.matches(&format!("data-key=\"{k}\"")).count(), 2, "{k}");
         }
     }

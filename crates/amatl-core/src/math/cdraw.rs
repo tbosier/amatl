@@ -8,7 +8,7 @@
 
 use super::cd::{Arrow, Cd, Dash, LabelBody, LoopSide, Side, Tip};
 use super::Math;
-use crate::scene::Seg;
+use crate::scene::{key_part, Seg};
 
 /// Size of a piece of math: width, height above the baseline, depth below.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -324,22 +324,26 @@ pub fn draw<'a>(cd: &'a Cd, sizes: &[Size]) -> Drawing<'a> {
         if *n == 1 {
             k
         } else {
-            format!("{k}-{n}")
+            format!("{k} #{n}")
         }
     };
-    let name = |(r, c): (usize, usize)| cd.rows[r][c].as_ref().map_or(format!("{r}.{c}"), Math::plain);
+    // Each name or label is one part of a key: the signs that join parts
+    // (`>`, `:`, `,` and `#`) are escaped inside it, so two different arrows
+    // never get the same key.
+    let part = |s: String| key_part(s).replace(',', "%2C").replace('#', "%23");
+    let name = |(r, c): (usize, usize)| part(cd.rows[r][c].as_ref().map_or(format!("{r}.{c}"), Math::plain));
     for (r, row) in cd.rows.iter().enumerate() {
         for (c, m) in row.iter().enumerate() {
             if let Some(m) = m {
                 let (x, y) = center((r, c));
-                out.texts.push(Text { math: m, x, y: y + AXIS, size: cell(r, c), label: false, hold: 0, key: unique(format!("cd {}", m.plain())) });
+                out.texts.push(Text { math: m, x, y: y + AXIS, size: cell(r, c), label: false, hold: 0, key: unique(format!("cd {}", part(m.plain()))) });
             }
         }
     }
 
     let curves = &plan.curves;
     for (i, (a, curve)) in cd.arrows.iter().zip(curves).enumerate() {
-        let text: Vec<String> = a.labels.iter().map(|l| match &l.body { LabelBody::Math(m) => m.plain(), _ => "corner".into() }).collect();
+        let text: Vec<String> = a.labels.iter().map(|l| match &l.body { LabelBody::Math(m) => part(m.plain()), _ => "corner".into() }).collect();
         let key = unique(format!("cd {} > {}: {}", name(a.from), name(a.to), text.join(", ")));
         let mut holes: Vec<Rect> = vec![];
         for (j, (l, s)) in a.labels.iter().zip(&labels[i]).enumerate() {
@@ -350,7 +354,7 @@ pub fn draw<'a>(cd: &'a Cd, sizes: &[Size]) -> Drawing<'a> {
                 holes.push(Rect { x0: mid.0 - hw - m, x1: mid.0 + hw + m, y0: mid.1 - hh - m, y1: mid.1 + hh + m });
             }
             match &l.body {
-                LabelBody::Math(m) => out.texts.push(Text { math: m, x: mid.0, y: mid.1 - hh + s.up, size: *s, label: !l.full, hold, key: format!("{key} label {j}") }),
+                LabelBody::Math(m) => out.texts.push(Text { math: m, x: mid.0, y: mid.1 - hh + s.up, size: *s, label: !l.full, hold, key: format!("{key} #label{j}") }),
                 LabelBody::Corner(sx, sy) => {
                     let (hx, hy) = (f64::from(*sx) * 0.19, f64::from(*sy) * 0.19);
                     let (x, y) = mid;
