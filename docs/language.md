@@ -224,7 +224,11 @@ would hit another arrow or another arrow's label, the gap grows to fit it.
 Two labels of the same arrow can still overlap if you put them in the same
 place. Where no gap can help, as with a label between two parallel arrows,
 the label stays where you put it and the PDF build warns with N303. Put the
-label on the outer side of its arrow with a `'`, as in `"g"'`.
+label on the outer side of its arrow with a `'`, as in `"g"'`. Only the PDF
+writer looks for this, so `amatl check` and a build that makes the PDF
+report it, and a build with `--to html` or `--to pptx` does not. A diagram
+the PDF leaves out, such as one in a frame that `print=final` skips, is not
+checked, though the web page and PowerPoint still draw it.
 
 Objects and arrows that appear in two frames of an animation move between
 them with `transition=morph`. An arrow that changes direction turns as it
