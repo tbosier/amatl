@@ -697,7 +697,9 @@ impl W<'_> {
             Inline::Pending { raw, .. } => {
                 let _ = write!(s, "[{}]", text(raw));
             }
-            Inline::Cite { keys, body } => match keys.first() {
+            // A link only to an entry the page lists: a source cited only in
+            // speaker notes is left off the References.
+            Inline::Cite { keys, body } => match keys.first().filter(|k| self.doc.bibliography.iter().any(|b| &b.key == *k)) {
                 Some(k) => {
                     let _ = write!(s, "<a class=\"cite\" href=\"#ref-{}\">{}</a>", attr(k), self.inl(body));
                 }

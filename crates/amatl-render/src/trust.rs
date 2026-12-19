@@ -420,6 +420,10 @@ fn a_source_cited_only_in_notes_is_not_listed() {
             assert!(!text.contains("Secret Essay"), "{style} {name}");
         }
         assert!(outputs(&doc)[0].1.contains("Public Book"), "{style}");
+        // The notes link only to entries the page holds.
+        let html = crate::html::render(&doc);
+        assert!(html.contains("href=\"#ref-gelman2013\"") && html.contains("id=\"ref-gelman2013\""), "{style}");
+        assert!(!html.contains("#ref-bayes1763"), "{style}");
         // Numbers on the slides run 1, 2, ... in the order of the list, even
         // when the notes cite first.
         if style == "numeric" {
