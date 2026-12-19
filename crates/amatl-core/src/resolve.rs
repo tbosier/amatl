@@ -315,6 +315,13 @@ fn parse_pending(raw: &str) -> Result<Vec<(Piece, String)>, &'static str> {
         .collect()
 }
 
+/// N157: a link to a label in a frame that `print=final` leaves out.
+fn unprinted_link(target: &str, span: &Span) -> Diagnostic {
+    Diagnostic::warning("N157", format!("`{target}` is in a frame that print=final leaves out of the PDF"))
+        .at(span.clone())
+        .help("in the PDF this link goes to the animation's last frame; move the label there, or use print=all")
+}
+
 fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     let lib = match &doc.meta.bibliography {
         Some(path) => match assets::read_data(loader, path) {
@@ -358,6 +365,11 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
     walk(&doc.blocks, &mut find);
     for s in &doc.slides {
         walk(&s.blocks, &mut find);
+    }
+    for (target, span) in &doc.anchor_links {
+        if unprinted.contains(target) {
+            diags.push(unprinted_link(target, span));
+        }
     }
     let keys: Vec<String> = lib.as_ref().map(|l| l.iter().map(|e| e.key().to_string()).collect()).unwrap_or_default();
     for (k, span) in &doc.bare_at {
@@ -404,11 +416,7 @@ fn references(doc: &mut Document, loader: &dyn Loader, diags: &Diags) {
                         out.push(Inline::Text(if k + 1 == pieces.len() { " and ".into() } else { ", ".into() }));
                     }
                     if unprinted.contains(target) {
-                        diags.push(
-                            Diagnostic::warning("N157", format!("`{target}` is in a frame that print=final leaves out of the PDF"))
-                                .at(span.clone())
-                                .help("in the PDF this link goes to the animation's last frame; move the label there, or use print=all"),
-                        );
+                        diags.push(unprinted_link(target, span));
                     }
                     match labels.get(target) {
                         Some(l) if !l.number.is_empty() => out.push(Inline::Ref { target: target.clone(), text: l.kind.refer(&l.number) }),

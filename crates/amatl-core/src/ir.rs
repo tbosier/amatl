@@ -25,6 +25,9 @@ pub struct Document {
     /// `@word` written in prose without brackets, with where it sits. The
     /// resolver warns when the word is a citation key.
     pub bare_at: Vec<(String, crate::diag::Span)>,
+    /// Targets of Markdown links within the page, such as `[x](#eq:a)`,
+    /// with where each link sits.
+    pub anchor_links: Vec<(String, crate::diag::Span)>,
 }
 
 #[derive(Debug, Clone)]

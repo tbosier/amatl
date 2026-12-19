@@ -209,6 +209,7 @@ pub struct Parser<'a> {
     deck: bool,
     asset_bytes: usize,
     bare_at: Vec<(String, Span)>,
+    anchor_links: Vec<(String, Span)>,
     /// In the order they stand in the file.
     held: Vec<Held>,
 }
@@ -227,6 +228,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             labels: BTreeMap::new(),
             numeric_citations: false,
             bare_at: vec![],
+            anchor_links: vec![],
         };
     }
     let (meta, body_at) = match meta::split(text) {
@@ -242,7 +244,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
             (m, 0)
         }
     };
-    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![], held: vec![], depth: 0 };
+    let mut p = Parser { text, diags, loader, deck: meta.kind == Kind::Deck, meta, footnotes: BTreeMap::new(), uid: 0, asset_bytes: 0, bare_at: vec![], anchor_links: vec![], held: vec![], depth: 0 };
     let raws = p.scan(body_at, text.len(), 0);
     let mut doc = Document {
         meta: p.meta.clone(),
@@ -254,6 +256,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
         labels: BTreeMap::new(),
         numeric_citations: false,
         bare_at: vec![],
+        anchor_links: vec![],
     };
     if p.deck {
         doc.slides = p.slides(raws);
@@ -261,6 +264,7 @@ pub fn document(text: &str, loader: &dyn Loader, theme: Option<&str>, diags: &Di
         doc.blocks = p.blocks(&raws, 0);
     }
     doc.bare_at = std::mem::take(&mut p.bare_at);
+    doc.anchor_links = std::mem::take(&mut p.anchor_links);
     // A document without a title takes its first heading's text.
     if doc.meta.title.is_empty() {
         let first = doc.blocks.iter().find_map(|b| match &b.kind {
@@ -2201,7 +2205,12 @@ impl<'a, 'e> MdBuilder<'_, 'a, 'e> {
                     return vec![Inline::Pending { raw: raw.to_string(), span }];
                 }
                 match crate::esc::safe_href(dest_url) {
-                    Some(href) => vec![Inline::Link { href, body }],
+                    Some(href) => {
+                        if let Some(id) = href.strip_prefix('#') {
+                            self.p.anchor_links.push((id.to_string(), span));
+                        }
+                        vec![Inline::Link { href, body }]
+                    }
                     None => {
                         self.p.diags.push(Diagnostic::warning("N164", format!("link to `{dest_url}` was removed: only http, https, mailto, doi and relative links are kept")).at(span).help("a relative link uses / between folders and does not start with //; write https:// for another site"));
                         body

@@ -149,12 +149,14 @@ fn deep_nesting_is_a_diagnostic() {
 
 #[test]
 fn a_link_into_a_frame_that_is_not_printed_warns_and_builds() {
-    let text = ":::: animation {print=final}\n::: frame\n$$ x=1 $$ {#eq:early}\n:::\n::: frame\n$$ y=2 $$ {#eq:late}\n:::\n::::\n\nSee [@eq:early] and [link](#eq:early).\n";
+    let text = ":::: animation {print=final}\n::: frame\n$$ x=1 $$ {#eq:early}\n:::\n::: frame\n$$ y=2 $$ {#eq:late}\n:::\n::::\n\nSee [@eq:early].\n\nAlso [this link](#eq:early).\n";
     let d = folder("unprinted", text);
     let check = amatl(&["check", "doc.md"], &d);
     let p = problems(&check);
     assert_eq!(check.status.code(), Some(0), "{p}");
-    assert!(p.contains("warning[N157]") && p.contains("doc.md:10:5"), "{p}");
+    // One warning for each way of writing the link, each at its place.
+    assert_eq!(p.matches("warning[N157]").count(), 2, "{p}");
+    assert!(p.contains("doc.md:10:5") && p.contains("doc.md:12:6"), "{p}");
     let build = amatl(&["build", "doc.md", "--out", "o"], &d);
     assert_eq!(build.status.code(), Some(0), "{}", problems(&build));
     assert!(d.join("o/doc.pdf").exists());
