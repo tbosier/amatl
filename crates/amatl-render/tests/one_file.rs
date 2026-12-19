@@ -257,13 +257,20 @@ fn outputs_hold_only_plotted_columns() {
 fn a_column_before_x_is_never_plotted_by_default() {
     // An omitted y takes the columns after x, as documented, never one before it.
     let rows = &["client_id,year,sales,group,t", "781239,2025,12,A,1", "781240,2026,15,A,1", "781241,2025,14,A,2", "781242,2026,16,A,2"];
-    let d = clean(&deck("type=line x=year series=group frame=t", rows));
+    let (d, diags) = compile(&deck("type=line x=year series=group frame=t", rows));
+    // The column left out is named, since 0.2.0 could have plotted it.
+    assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["N167"], "{diags:?}");
+    assert!(diags[0].message.contains("`client_id`") && diags[0].help.is_some(), "{diags:?}");
     let all = amatl_render::html::render(&d) + &slides(&d).concat();
     for hidden in ["client_id", "781239", "781242"] {
         assert!(!all.contains(hidden), "{hidden}");
     }
     assert!(all.contains("sales"));
-    let d = clean(&deck("type=bar x=k", &["secret,k,v", "90210,a,1", "80085,b,2"]));
+    let (d, diags) = compile(&deck("type=bar x=k", &["secret,k,v", "90210,a,1", "80085,b,2"]));
+    assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["N167"], "{diags:?}");
+    // With y named, or nothing before x, there is nothing to say.
+    clean(&deck("type=bar x=k y=v", &["secret,k,v", "90210,a,1", "80085,b,2"]));
+    clean(&deck("type=bar x=k", &["k,v", "a,1", "b,2"]));
     let all = amatl_render::html::render(&d) + &slides(&d).concat();
     assert!(!all.contains("90210") && !all.contains("secret"), "{all}");
     // With nothing after x there is nothing to plot, so it is an error.

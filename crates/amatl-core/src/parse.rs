@@ -1270,6 +1270,23 @@ impl<'a> Parser<'a> {
         spec.series = attrs.get("series").map(str::to_string);
         spec.low = attrs.get("low").map(str::to_string);
         spec.high = attrs.get("high").map(str::to_string);
+        // Before 0.2.0 an omitted y could take a column before x. Now it
+        // takes only those after, so a chart moved over may plot another
+        // column. Say which ones are left out.
+        if spec.y.is_empty() && !spec.x.is_empty() {
+            let named: Vec<&str> = ["series", "low", "high", "frame", "id"].iter().filter_map(|k| attrs.get(k)).collect();
+            if let Some(at) = grid.cols.iter().position(|c| *c == spec.x) {
+                let before: Vec<&str> = grid.cols[..at].iter().map(String::as_str).filter(|c| !named.contains(c)).collect();
+                if !before.is_empty() {
+                    let x = attrs.attr("x").map_or(name_span.clone(), |a| a.span.clone());
+                    self.diags.push(
+                        Diagnostic::warning("N167", format!("y is not set, so the chart plots columns after `{}` and leaves out {}", spec.x, before.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")))
+                            .at(x)
+                            .help("name the columns to plot with y=, which also keeps a private column out"),
+                    );
+                }
+            }
+        }
         spec.title = attrs.get("title").unwrap_or("").to_string();
         spec.x_label = attrs.get("x-label").unwrap_or("").to_string();
         spec.y_label = attrs.get("y-label").unwrap_or("").to_string();

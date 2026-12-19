@@ -427,8 +427,10 @@ The web page prints the plotted numbers in a "Data" table under the chart.
 Only the columns the chart plots go into it, or into any other output. If
 you leave out `x`, the chart takes the first column, and if you leave out
 `y`, it takes the columns after x, never one before it. With `series` or
-`low` and `high` it takes only the first of them. Name both when a file
-holds something private.
+`low` and `high` it takes only the first of them. Before 0.2.0 a column
+before x could be plotted, so when one is left out this way `amatl check`
+warns with N167 and names it. Name both axes when a file holds something
+private.
 
 | Option | Meaning |
 |---|---|
@@ -717,4 +719,5 @@ to.
 | N164 | a link target that is removed, such as `javascript:` or `\\host` |
 | N165 | a path that names a hidden file or folder |
 | N166 | a document in your home folder or above it, which reads no files |
+| N167 | a chart without `y` that leaves out a column before x |
 | N303 | a diagram label that stays on another arrow |
