@@ -169,8 +169,9 @@ amatl_main() {
 
   tar -xzf "$TMP/archive.tar.gz" -C "$TMP" "$NAME/amatl" ||
     amatl_fail "could not unpack $archive. Nothing was installed."
-  [ -f "$TMP/$NAME/amatl" ] && [ ! -L "$TMP/$NAME/amatl" ] ||
+  if [ ! -f "$TMP/$NAME/amatl" ] || [ -L "$TMP/$NAME/amatl" ]; then
     amatl_fail "$archive does not hold a program file. Nothing was installed."
+  fi
 
   mkdir -p "$dir" || amatl_fail "cannot create $dir. Set AMATL_INSTALL_DIR to a folder you can write to."
   # Files go to the folder's real path; messages and the PATH check use the

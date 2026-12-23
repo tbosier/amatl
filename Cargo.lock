@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "amatl"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "amatl-core",
  "amatl-render",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "amatl-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "csv",
  "hayagriva",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "amatl-render"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "amatl-core",
  "base64 0.22.1",

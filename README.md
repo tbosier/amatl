@@ -90,7 +90,7 @@ in `~/.local/bin`. The checksum catches a broken or cut-off download; it
 comes from the same release, so it cannot vouch for the release itself. It does not use
 `sudo` and does not edit your shell profile. If `~/.local/bin` is not on
 your `PATH`, it prints the line to add. To install somewhere else, set
-`AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.0`.
+`AMATL_INSTALL_DIR`; to pick a release, set `AMATL_VERSION=v0.2.1`.
 The script needs `curl`. It will not download from GitHub with `wget`,
 which cannot refuse a redirect to plain HTTP.
 
@@ -129,7 +129,7 @@ clear the flag once with `xattr -d com.apple.quarantine ~/.local/bin/amatl`.
 On Windows, in PowerShell:
 
 ```powershell
-$v = "v0.2.0"
+$v = "v0.2.1"
 $base = "https://github.com/tbosier/amatl/releases/download/$v"
 Invoke-WebRequest "$base/amatl-x86_64-pc-windows-msvc.zip" -OutFile amatl.zip
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
@@ -153,7 +153,7 @@ Open a new terminal for the `PATH` change to apply.
 With a recent stable Rust, you can build it yourself instead:
 
 ```sh
-cargo install --locked --git https://github.com/tbosier/amatl --tag v0.2.0 amatl
+cargo install --locked --git https://github.com/tbosier/amatl --tag v0.2.1 amatl
 ```
 
 `amatl --version` prints the version you have.
