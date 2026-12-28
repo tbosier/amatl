@@ -392,7 +392,18 @@ pub fn sanitize_svg(text: &str) -> Result<(String, f64, f64), String> {
 fn drawn(svg: &str) -> Result<usize, String> {
     const LIMIT: usize = 200_000;
     let doc = roxmltree::Document::parse(svg).map_err(|e| format!("not valid SVG: {e}"))?;
-    let ids: std::collections::HashMap<&str, roxmltree::Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
+    // A fragment resolves to the first element carrying its id, so a
+    // second element with the same id is never the one drawn. Counting
+    // it would count a smaller picture than a renderer draws, and the
+    // repeated id would travel into the page besides. Refuse it.
+    let mut ids: std::collections::HashMap<&str, roxmltree::Node> = std::collections::HashMap::new();
+    for n in doc.descendants() {
+        if let Some(id) = n.attribute("id") {
+            if ids.insert(id, n).is_some() {
+                return Err(format!("the SVG uses the id `{id}` twice"));
+            }
+        }
+    }
     fn size<'a>(
         n: roxmltree::Node<'a, 'a>,
         ids: &std::collections::HashMap<&str, roxmltree::Node<'a, 'a>>,
@@ -573,6 +584,16 @@ mod tests {
         }
         svg += "</defs><use href=\"#l9\"/></svg>";
         assert!(sanitize_svg(&svg).unwrap_err().contains("copies"));
+        // The same fan-out with a small second element carrying each id.
+        // A renderer resolves a fragment to the first element with that
+        // id, so counting the second would count a picture that is not
+        // the one drawn. Repeated ids are refused outright.
+        let mut dup = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><defs><rect id=\"l0\" width=\"1\" height=\"1\"/>");
+        for k in 1..10 {
+            dup += &format!("<g id=\"l{k}\">{}</g><rect id=\"l{k}\" width=\"1\" height=\"1\"/>", format!("<use href=\"#l{}\"/>", k - 1).repeat(10));
+        }
+        dup += "</defs><use href=\"#l9\"/></svg>";
+        assert!(sanitize_svg(&dup).unwrap_err().contains("twice"));
         let looped = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g></svg>";
         assert!(sanitize_svg(looped).unwrap_err().contains("itself"));
         let fine = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><defs><circle id=\"c\" r=\"1\"/></defs><use href=\"#c\"/><use href=\"#c\" x=\"2\"/><use href=\"#gone\"/></svg>";
