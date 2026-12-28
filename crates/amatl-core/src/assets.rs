@@ -231,7 +231,9 @@ fn kept_exif(t: &[u8]) -> Option<Vec<u8>> {
 
 /// Leave out the text, dates and EXIF a PNG carries. Every chunk that
 /// changes the picture, such as the color profile, stays. A broken chunk
-/// ends the file there, since no reader goes past it either.
+/// ends the file there, since no reader goes past it either, and so does
+/// IEND: bytes after the end of the picture are not part of it, whatever
+/// chunk or payload they are packaged as.
 fn strip_png(b: &[u8]) -> Option<Vec<u8>> {
     let mut out = b.get(..8)?.to_vec();
     let mut i = 8;
@@ -252,6 +254,9 @@ fn strip_png(b: &[u8]) -> Option<Vec<u8>> {
                 }
             }
             _ => out.extend_from_slice(chunk),
+        }
+        if kind == b"IEND" {
+            break;
         }
         i = end;
     }
@@ -281,9 +286,40 @@ fn strip_jpeg(b: &[u8]) -> Option<Vec<u8>> {
             continue;
         }
         if m == 0xda {
-            // The picture itself, to the end of the file.
-            out.extend_from_slice(&b[i..]);
-            return Some(out);
+            // A scan: its header, then entropy-coded data up to the next
+            // marker. In the data a 0xff byte is stuffed as 0xff 0x00,
+            // restart markers 0xffd0-0xffd7 stand alone, and runs of
+            // 0xff are fill. Anything else after 0xff ends the scan, and
+            // the marker is read by the loop above: a progressive picture
+            // has further segments and scans, and the end marker leaves
+            // whatever was appended after it behind.
+            let len = u16::from_be_bytes(b.get(i + 2..i + 4)?.try_into().ok()?) as usize;
+            let head = b.get(i..i + 2 + len)?;
+            head.get(4..)?;
+            out.extend_from_slice(head);
+            let start = i + 2 + len;
+            let mut j = start;
+            loop {
+                let Some(k) = b[j..].iter().position(|&c| c == 0xff) else {
+                    // The scan runs to the end of the file.
+                    out.extend_from_slice(&b[start..]);
+                    return Some(out);
+                };
+                match b.get(j + k + 1) {
+                    Some(0x00) | Some(0xd0..=0xd7) => j += k + 2,
+                    Some(0xff) => j += k + 1,
+                    Some(_) => {
+                        out.extend_from_slice(&b[start..j + k]);
+                        i = j + k;
+                        break;
+                    }
+                    None => {
+                        out.extend_from_slice(&b[start..]);
+                        return Some(out);
+                    }
+                }
+            }
+            continue;
         }
         let len = u16::from_be_bytes(b.get(i + 2..i + 4)?.try_into().ok()?) as usize;
         let seg = b.get(i..i + 2 + len)?;
@@ -621,6 +657,10 @@ mod tests {
         png.extend(png_chunk(b"eXIf", &exif(6)));
         png.extend(png_chunk(b"IDAT", b"pixels"));
         png.extend(png_chunk(b"IEND", b""));
+        // Nothing after the end of the picture is part of it, however
+        // it is packaged: a private chunk and plain appended bytes.
+        png.extend(png_chunk(b"prVt", b"SECRET AFTER IEND"));
+        png.extend_from_slice(b"SECRET TRAILING");
         let a = image("a.png", png).unwrap();
         let out = String::from_utf8_lossy(&a.bytes).into_owned();
         assert!(!out.contains("SECRET") && !out.contains("tIME") && !out.contains("tEXt"), "{out:?}");
@@ -652,11 +692,11 @@ mod tests {
         jpg.extend(seg(0xfe, b"SECRET COMMENT"));
         jpg.extend(seg(0xc0, &[8, 0, 20, 0, 40, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]));
         jpg.extend(seg(0xda, &[3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0]));
-        jpg.extend_from_slice(b"\x12\x34SCAN\xff\x00DATA\xff\xd9");
+        jpg.extend_from_slice(b"\x12\x34SCAN\xff\x00DATA\xff\xd0MORE\xff\xd9SECRET TRAILING");
         let a = image("a.jpg", jpg).unwrap();
         let out = String::from_utf8_lossy(&a.bytes).into_owned();
         assert!(!out.contains("SECRET"), "{out:?}");
-        assert!(out.contains("JFIF") && out.contains("PROFILE") && out.contains("Adobe") && out.ends_with("SCAN\u{fffd}\0DATA\u{fffd}\u{fffd}"), "{out:?}");
+        assert!(out.contains("JFIF") && out.contains("PROFILE") && out.contains("Adobe") && out.ends_with("SCAN\u{fffd}\0DATA\u{fffd}\u{fffd}MORE\u{fffd}\u{fffd}"), "{out:?}");
         let at = a.bytes.windows(6).position(|w| w == b"Exif\0\0").unwrap() + 6;
         assert_eq!(orientation(&a.bytes[at..]), Some(8));
         assert_eq!((a.width, a.height), (40.0, 20.0));
@@ -667,6 +707,18 @@ mod tests {
         plain.extend(seg(0xda, &[1, 1, 0, 0, 0x3f, 0]));
         plain.extend_from_slice(b"\xff\xd9");
         assert!(!image("p.jpg", plain).unwrap().bytes.windows(4).any(|w| w == b"Exif"));
+        // A progressive picture has further segments and scans after the
+        // first. They are read the same way: both scans stay, a comment
+        // between them and bytes after the end do not.
+        let mut prog = vec![0xff, 0xd8];
+        prog.extend(seg(0xc2, &[8, 0, 20, 0, 40, 1, 1, 0x11, 0]));
+        prog.extend(seg(0xda, &[1, 1, 0, 0, 0x3f, 0]));
+        prog.extend_from_slice(b"FIRST\xff\x00SCAN");
+        prog.extend(seg(0xfe, b"SECRET BETWEEN SCANS"));
+        prog.extend(seg(0xda, &[1, 1, 0, 0, 0x3f, 0]));
+        prog.extend_from_slice(b"SECOND\xff\xd9SECRET TRAILING");
+        let out = String::from_utf8_lossy(&image("g.jpg", prog).unwrap().bytes).into_owned();
+        assert!(!out.contains("SECRET") && out.contains("FIRST") && out.contains("SECOND"), "{out:?}");
     }
 
     #[test]
