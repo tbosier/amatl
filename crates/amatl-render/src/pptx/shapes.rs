@@ -492,15 +492,18 @@ pub fn table(c: &Ctx, id: u32, name: &str, x: f64, y: f64, cols: &[f64], rows: &
 /// one object when edited. Shapes with a key are named `!!key` so that
 /// PowerPoint's Morph transition can match them across slides.
 pub fn scene(c: &Ctx, ids: &mut u32, name: &str, descr: &str, sc: &Scene, x: f64, y: f64, k: f64) -> String {
-    let gid = *ids;
-    *ids += 1;
     let (w, h) = (sc.w * k, sc.h * k);
     // Shapes go on the slide directly, not in a group: Quick Look drops
     // custom geometry inside a group. A clear box behind the figure carries
-    // its name and description.
+    // its name and description. An unnamed scene (a callout's icon) gets
+    // no box, and no id either: the caller registers every id this scene
+    // takes for its reveal step, so an id without a shape would leave
+    // the step animating a shape that is not on the slide.
     let mut s = if name.is_empty() {
         String::new()
     } else {
+        let gid = *ids;
+        *ids += 1;
         format!(
             "<p:sp><p:nvSpPr><p:cNvPr id=\"{gid}\" name=\"{}\" descr=\"{}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
             attr(name),
@@ -528,6 +531,13 @@ pub fn scene(c: &Ctx, ids: &mut u32, name: &str, descr: &str, sc: &Scene, x: f64
     for (i, it) in sc.items.iter().enumerate() {
         if let Shape::Text { .. } = it.shape {
             if owner.contains_key(&it.group) {
+                continue;
+            }
+        }
+        // A path with no points draws nothing; it takes no id, for the
+        // same reason the unnamed scene above does not.
+        if let Shape::Path(segs) = &it.shape {
+            if !segs.iter().any(|g| matches!(g, Seg::M(..) | Seg::L(..) | Seg::C(..))) {
                 continue;
             }
         }

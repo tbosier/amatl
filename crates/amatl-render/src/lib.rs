@@ -99,6 +99,25 @@ mod tests {
         assert!(f["[Content_Types].xml"].contains("/ppt/notesSlides/notesSlide2.xml"));
     }
 
+    /// Every shape a reveal step animates is a shape on the slide. A
+    /// callout's icon is drawn without the named backing box a figure
+    /// gets, and its step must not point at the box that was not drawn.
+    #[test]
+    fn reveal_steps_target_shapes_on_the_slide() {
+        let d = doc("---\nkind: deck\ntitle: T\n---\n\n# One\n\n:::: reveal\n::: note\nLater.\n:::\n::::\n");
+        let f = unzip(&crate::pptx::pptx(&d).unwrap().0);
+        fn ids<'a>(s: &'a str, needle: &str) -> Vec<&'a str> {
+            s.split(needle).skip(1).map(|p| &p[..p.find('"').unwrap()]).collect()
+        }
+        for (name, s) in f.iter().filter(|(n, _)| n.starts_with("ppt/slides/slide")) {
+            let shapes = ids(s, "<p:cNvPr id=\"");
+            let targets = ids(s, "spid=\"");
+            assert!(targets.iter().all(|t| shapes.contains(t)), "{name}: targets {targets:?}, shapes {shapes:?}");
+        }
+        let s = &f["ppt/slides/slide2.xml"];
+        assert!(s.contains("<p:timing>") && !ids(s, "spid=\"").is_empty(), "the reveal still animates");
+    }
+
     /// The PDF writer must set every symbol, in a class that spaces it as TeX
     /// does.
     #[test]
